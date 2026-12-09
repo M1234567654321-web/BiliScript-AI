@@ -61,17 +61,23 @@
 
 ## 快速安装
 
-支持所有 **Chromium 内核浏览器**（Google Chrome、Microsoft Edge、Arc、Brave、Opera、Vivaldi 等）：
+支持所有 **Chromium 内核浏览器**（Google Chrome、Microsoft Edge、Arc、Brave、Opera、Vivaldi 等），全程无需安装任何依赖：
 
-1. 下载或克隆本仓库：
-   ```bash
-   git clone https://github.com/M1234567654321-web/BiliScript-AI.git
-   ```
-2. 在浏览器地址栏打开扩展管理页面：
-   - Chrome：`chrome://extensions/`
-   - Edge：`edge://extensions/`
-3. 开启右上角的 **开发者模式（Developer mode）**。
-4. 点击 **加载已解压的扩展程序（Load unpacked）**，选择项目根目录。
+### 第一步：下载插件文件夹
+- **方式 A（推荐，最简单）**：点击本页面右上角绿色的 **`<> Code`** 按钮 → 选择 **`Download ZIP`** 下载压缩包，然后把它**解压**到一个固定位置（例如桌面或文档目录），得到 `BiliScript-AI-main` 文件夹。
+- **方式 B（开发者）**：直接克隆仓库到本地：
+  ```bash
+  git clone https://github.com/M1234567654321-web/BiliScript-AI.git
+  ```
+
+### 第二步：安装到浏览器
+1. 在浏览器地址栏输入并打开扩展管理页面：
+   - **Chrome**：`chrome://extensions/`
+   - **Edge**：`edge://extensions/`
+2. 打开页面右上角的 **「开发者模式」**（Developer mode）开关。
+3. 点击左上角的 **「加载已解压的扩展程序」**（Load unpacked）。
+4. 在弹出的窗口中，**直接选中刚刚解压出来的整个 `BiliScript-AI-main`（或 `BiliScript-AI`）文件夹**，点击「选择」即可。
+   > **小提示**：要选的是**包含 `manifest.json` 文件的那一层文件夹**，不要点进里面的 `content` / `popup` 子文件夹，也不要直接选 `.zip` 压缩包；安装后请保留该文件夹不要删除。
 5. 确保浏览器已登录 B 站账号（B 站 AI 口播字幕接口要求登录态），打开任意 B 站视频即可自动使用。
 
 ---
