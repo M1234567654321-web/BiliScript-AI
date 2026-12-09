@@ -156,9 +156,82 @@
       .replace(/"/g, '&quot;');
   }
 
+  const LATEX_SYMBOLS = {
+    '\\alpha': 'α', '\\beta': 'β', '\\gamma': 'γ', '\\delta': 'δ', '\\epsilon': 'ε', '\\varepsilon': 'ε',
+    '\\zeta': 'ζ', '\\eta': 'η', '\\theta': 'θ', '\\iota': 'ι', '\\kappa': 'κ', '\\lambda': 'λ',
+    '\\mu': 'μ', '\\nu': 'ν', '\\xi': 'ξ', '\\pi': 'π', '\\rho': 'ρ', '\\sigma': 'σ',
+    '\\tau': 'τ', '\\upsilon': 'υ', '\\phi': 'φ', '\\varphi': 'φ', '\\chi': 'χ', '\\psi': 'ψ', '\\omega': 'ω',
+    '\\Gamma': 'Γ', '\\Delta': 'Δ', '\\Theta': 'Θ', '\\Lambda': 'Λ', '\\Xi': 'Ξ', '\\Pi': 'Π',
+    '\\Sigma': 'Σ', '\\Phi': 'Φ', '\\Psi': 'Ψ', '\\Omega': 'Ω',
+    '\\times': '×', '\\cdot': '·', '\\div': '÷', '\\pm': '±', '\\mp': '∓',
+    '\\neq': '≠', '\\ne': '≠', '\\leq': '≤', '\\le': '≤', '\\geq': '≥', '\\ge': '≥',
+    '\\approx': '≈', '\\equiv': '≡', '\\sim': '∼', '\\propto': '∝',
+    '\\infty': '∞', '\\partial': '∂', '\\nabla': '∇', '\\sum': '∑', '\\prod': '∏', '\\int': '∫',
+    '\\in': '∈', '\\notin': '∉', '\\subset': '⊂', '\\subseteq': '⊆', '\\supset': '⊃', '\\supseteq': '⊇',
+    '\\cup': '∪', '\\cap': '∩', '\\emptyset': '∅', '\\forall': '∀', '\\exists': '∃',
+    '\\rightarrow': '→', '\\to': '→', '\\leftarrow': '←', '\\leftrightarrow': '↔',
+    '\\Rightarrow': '⇒', '\\Leftarrow': '⇐', '\\Leftrightarrow': '⇔', '\\iff': '⇔',
+    '\\ldots': '…', '\\cdots': '⋯', '\\dots': '…', '\\quad': ' ', '\\qquad': '  ',
+    '\\left': '', '\\right': '', '\\big': '', '\\Big': '', '\\,': ' ', '\\;': ' ', '\\!': ''
+  };
+
+  function replaceLatexSymbols(str) {
+    return str.replace(/\\[a-zA-Z]+|\\[,;!]/g, (tok) =>
+      Object.prototype.hasOwnProperty.call(LATEX_SYMBOLS, tok) ? LATEX_SYMBOLS[tok] : tok
+    );
+  }
+
+  function renderLatexToHtml(rawLatex) {
+    let s = escapeHtml(String(rawLatex || '').trim());
+    // \text{...}, \mathrm{...}, \mathbf{...}, \operatorname{...}
+    s = s.replace(/\\(?:text|mathrm|operatorname)\{([^{}]+)\}/g, '<span class="bs-math-rm">$1</span>');
+    s = s.replace(/\\(?:mathbf|boldsymbol|bm)\{([^{}]+)\}/g, '<strong>$1</strong>');
+    // \frac{a}{b} (支持两层嵌套)
+    for (let i = 0; i < 3; i++) {
+      s = s.replace(
+        /\\frac\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g,
+        '<span class="bs-frac"><span class="bs-frac-num">$1</span><span class="bs-frac-den">$2</span></span>'
+      );
+    }
+    // \sqrt{x}
+    s = s.replace(/\\sqrt\{([^{}]+)\}/g, '√<span class="bs-sqrt">$1</span>');
+    // 希腊字母与运算符
+    s = replaceLatexSymbols(s);
+    // 上标与下标
+    s = s.replace(/\^\{([^{}]+)\}/g, '<sup>$1</sup>');
+    s = s.replace(/\^([0-9a-zA-Z+\-])/g, '<sup>$1</sup>');
+    s = s.replace(/_\{([^{}]+)\}/g, '<sub>$1</sub>');
+    s = s.replace(/_([0-9a-zA-Z])/g, '<sub>$1</sub>');
+    // 清理残余花括号
+    s = s.replace(/[{}]/g, '');
+    return s;
+  }
+
+  function stripLatexToText(rawLatex) {
+    let s = String(rawLatex || '').trim();
+    s = s.replace(/\\(?:text|mathrm|mathbf|boldsymbol|bm|operatorname)\{([^{}]+)\}/g, '$1');
+    for (let i = 0; i < 3; i++) {
+      s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)');
+    }
+    s = s.replace(/\\sqrt\{([^{}]+)\}/g, '√($1)');
+    s = replaceLatexSymbols(s);
+    const supMap = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻' };
+    s = s.replace(/\^\{([0-9+\-]+)\}/g, (_, g) => g.split('').map((c) => supMap[c] || c).join(''));
+    s = s.replace(/\^([0-9])/g, (_, c) => supMap[c] || `^${c}`);
+    s = s.replace(/\^\{([^{}]+)\}/g, '^($1)');
+    s = s.replace(/_\{([^{}]+)\}/g, '_$1');
+    s = s.replace(/[{}]/g, '');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
   function stripMarkdownToCleanText(md) {
     return String(md || '')
       .replace(/\r\n/g, '\n')
+      // 先转换数学公式为干净可读文本
+      .replace(/\$\$([\s\S]+?)\$\$/g, (_m, f) => `\n${stripLatexToText(f)}\n`)
+      .replace(/\\\[([\s\S]+?)\\\]/g, (_m, f) => `\n${stripLatexToText(f)}\n`)
+      .replace(/\\\((.+?)\\\)/g, (_m, f) => stripLatexToText(f))
+      .replace(/\$([^$\n]+?)\$/g, (_m, f) => stripLatexToText(f))
       // 去掉代码块围栏，保留内部内容
       .replace(/```[\w-]*\n?([\s\S]*?)```/g, '$1')
       // 去掉标题符号 ### / ## / #
@@ -190,20 +263,47 @@
     return safeText.replace(regex, '<mark class="bs-mark">$1</mark>');
   }
 
-  // 轻量 Markdown 渲染 + 自动把 [MM:SS] 渲染成可点击跳转的时间胶囊
+  // 轻量 Markdown + 数学公式渲染 + 自动把 [MM:SS] 渲染成可点击跳转的时间胶囊
   function renderMarkdown(md) {
-    let html = escapeHtml(md || '');
+    const placeholders = [];
+    const stash = (htmlSnippet) => {
+      const id = `@@BSMATH_${placeholders.length}@@`;
+      placeholders.push(htmlSnippet);
+      return id;
+    };
 
-    // 代码块 ```...```
-    html = html.replace(/```[\w-]*\n([\s\S]*?)```/g, '<pre class="bs-pre"><code>$1</code></pre>');
+    let raw = String(md || '').replace(/\r\n/g, '\n');
+
+    // 先保护代码块
+    raw = raw.replace(/```[\w-]*\n?([\s\S]*?)```/g, (_m, code) =>
+      stash(`<pre class="bs-pre"><code>${escapeHtml(code)}</code></pre>`)
+    );
+    // 保护并渲染块级数学公式 $$...$$ 和 \[...\]
+    raw = raw.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr) =>
+      stash(`<div class="bs-math-block">${renderLatexToHtml(expr)}</div>`)
+    );
+    raw = raw.replace(/\\\[([\s\S]+?)\\\]/g, (_m, expr) =>
+      stash(`<div class="bs-math-block">${renderLatexToHtml(expr)}</div>`)
+    );
+    // 保护并渲染行内数学公式 \(...\) 和 $...$
+    raw = raw.replace(/\\\((.+?)\\\)/g, (_m, expr) =>
+      stash(`<span class="bs-math-inline">${renderLatexToHtml(expr)}</span>`)
+    );
+    raw = raw.replace(/\$([^$\n]+?)\$/g, (_m, expr) =>
+      stash(`<span class="bs-math-inline">${renderLatexToHtml(expr)}</span>`)
+    );
+
+    let html = escapeHtml(raw);
+
     // 行内代码
     html = html.replace(/`([^`\n]+)`/g, '<code class="bs-code">$1</code>');
     // 标题
     html = html.replace(/^###\s+(.+)$/gm, '<h4 class="bs-md-h">$1</h4>');
     html = html.replace(/^##\s+(.+)$/gm, '<h3 class="bs-md-h">$1</h3>');
     html = html.replace(/^#\s+(.+)$/gm, '<h3 class="bs-md-h">$1</h3>');
-    // 粗体
+    // 粗体与斜体
     html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
     // 无序列表
     html = html.replace(/^\s*[-*•]\s+(.+)$/gm, '<div class="bs-md-li">• $1</div>');
     // 有序列表
@@ -216,6 +316,8 @@
     // 换行
     html = html.replace(/\n{2,}/g, '<div class="bs-md-gap"></div>');
     html = html.replace(/\n/g, '<br/>');
+    // 还原占位符
+    html = html.replace(/@@BSMATH_(\d+)@@/g, (_m, idx) => placeholders[Number(idx)] || '');
     // 清理块级元素后的多余 br
     html = html.replace(/(<\/h[34]>|<\/div>|<\/pre>)<br\/>/g, '$1');
     return html;
@@ -1016,6 +1118,46 @@
         font-size: 11.5px;
         margin: 6px 0;
       }
+      .bs-math-block {
+        margin: 8px 0;
+        padding: 8px 10px;
+        background: #ffffff;
+        border: 1px solid rgba(0, 0, 0, 0.06);
+        border-radius: 8px;
+        text-align: center;
+        font-family: "Times New Roman", "STIX Two Math", Georgia, serif;
+        font-size: 13.5px;
+        overflow-x: auto;
+      }
+      .bs-math-inline {
+        font-family: "Times New Roman", "STIX Two Math", Georgia, serif;
+        font-size: 13px;
+        padding: 0 2px;
+      }
+      .bs-math-rm {
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+        font-style: normal;
+      }
+      .bs-frac {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        vertical-align: middle;
+        margin: 0 2px;
+        line-height: 1.15;
+        font-size: 0.92em;
+      }
+      .bs-frac-num {
+        border-bottom: 1px solid currentColor;
+        padding: 0 3px 1px;
+      }
+      .bs-frac-den {
+        padding: 1px 3px 0;
+      }
+      .bs-sqrt {
+        border-top: 1px solid currentColor;
+        padding: 0 2px;
+      }
       .bs-ts-link {
         display: inline-block;
         font-size: 11px;
@@ -1585,7 +1727,8 @@
               !isLastStreaming && msg.content && !msg.error
                 ? `<div class="bs-msg-meta">
                      <span>${escapeHtml(aiConfig.model)}</span>
-                     <button class="bs-mini-link" data-copy-idx="${idx}">复制回答</button>
+                     <button class="bs-mini-link" data-copy-idx="${idx}">复制纯文本</button>
+                     <button class="bs-mini-link" data-copy-md-idx="${idx}">复制MD</button>
                    </div>`
                 : ''
             }
@@ -2074,6 +2217,17 @@
         const cleanText = stripMarkdownToCleanText(msg.content);
         const ok = await copyToClipboard(cleanText);
         showToast(ok ? '已复制干净纯文本' : '复制失败');
+      }
+      return;
+    }
+
+    const copyMdBtn = e.target.closest('[data-copy-md-idx]');
+    if (copyMdBtn) {
+      const idx = parseInt(copyMdBtn.dataset.copyMdIdx, 10);
+      const msg = state.aiMessages[idx];
+      if (msg && msg.content) {
+        const ok = await copyToClipboard(msg.content);
+        showToast(ok ? '已复制原始 Markdown' : '复制失败');
       }
     }
   });
