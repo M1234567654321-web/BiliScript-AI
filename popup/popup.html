@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BiliScript AI</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 330px;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #ffffff;
+      color: #18191c;
+      font-size: 13px;
+    }
+    .header {
+      padding: 13px 16px;
+      background: linear-gradient(135deg, #fff5f8 0%, #f4fbff 100%);
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #fb7299, #ff92ae);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .header-text h1 {
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .header-text p {
+      font-size: 11px;
+      color: #61666d;
+      margin-top: 2px;
+    }
+    .section {
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    }
+    .section:last-of-type {
+      border-bottom: none;
+    }
+    .section-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #61666d;
+      letter-spacing: 0.3px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .row-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .row-title {
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .row-desc {
+      font-size: 11px;
+      color: #757a82;
+    }
+    .switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: #dcdfe6;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      left: 3px;
+      top: 3px;
+      background: #fff;
+      border-radius: 50%;
+      transition: transform 0.2s;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    }
+    .switch input:checked + .slider { background: #fb7299; }
+    .switch input:checked + .slider::before { transform: translateX(16px); }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field label {
+      font-size: 11px;
+      color: #61666d;
+      font-weight: 500;
+    }
+    .field-row {
+      display: flex;
+      gap: 8px;
+    }
+    .field-row .field {
+      flex: 1;
+    }
+    .input {
+      height: 30px;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      border-radius: 7px;
+      padding: 0 9px;
+      font-size: 12px;
+      background: #fff;
+      color: #18191c;
+      outline: none;
+      width: 100%;
+    }
+    .input:focus {
+      border-color: #00aeec;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .btn {
+      flex: 1;
+      height: 31px;
+      border-radius: 7px;
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      background: #fff;
+      color: #18191c;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) {
+      border-color: #fb7299;
+      color: #fb7299;
+    }
+    .btn.primary {
+      background: #fb7299;
+      border-color: #fb7299;
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn.primary:hover:not(:disabled) {
+      background: #ea5e87;
+      color: #fff;
+    }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .status {
+      font-size: 11.5px;
+      min-height: 16px;
+      line-height: 1.4;
+      color: #61666d;
+      word-break: break-word;
+    }
+    .status.ok { color: #16a34a; }
+    .status.err { color: #dc2626; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="logo">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="4" width="20" height="16" rx="3"/>
+        <path d="M6 12h4"/><path d="M14 12h4"/><path d="M6 16h8"/>
+      </svg>
+    </div>
+    <div class="header-text">
+      <h1>BiliScript AI</h1>
+      <p>B站口播字幕提取 · 多格式 AI 总结与问答</p>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">基础设置</div>
+    <div class="row">
+      <div class="row-info">
+        <span class="row-title">打开视频自动获取字幕</span>
+        <span class="row-desc">进入视频页或切换分P时自动拉取</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="autoFetch" />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="row">
+      <div class="row-info">
+        <span class="row-title">默认展开悬浮面板</span>
+        <span class="row-desc">关闭后仅在右侧显示悬浮小标签</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="defaultExpanded" />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="row">
+      <div class="row-info">
+        <span class="row-title">播放进度自动跟随</span>
+        <span class="row-desc">高亮当前口播句并自动滚动</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="autoScroll" />
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">AI API 配置（本地保存，仅发往你填写的接口）</div>
+
+    <div class="field-row">
+      <div class="field">
+        <label>服务商预设</label>
+        <select class="input" id="aiPreset">
+          <option value="deepseek">DeepSeek</option>
+          <option value="openai">OpenAI</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="anthropic">Anthropic Claude</option>
+          <option value="kimi">月之暗面 Kimi</option>
+          <option value="siliconflow">硅基流动</option>
+          <option value="ollama">本地 Ollama</option>
+          <option value="custom">自定义兼容接口</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>API 格式</label>
+        <select class="input" id="aiFormat">
+          <option value="openai">OpenAI 兼容</option>
+          <option value="anthropic">Anthropic Claude</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="ollama">Ollama 原生</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Base URL（接口地址）</label>
+      <input class="input" id="aiBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" />
+    </div>
+
+    <div class="field">
+      <label>模型名称（Model）</label>
+      <input class="input" id="aiModel" type="text" placeholder="deepseek-chat" />
+    </div>
+
+    <div class="field">
+      <label>API Key（本地 Ollama 可留空）</label>
+      <input class="input" id="aiApiKey" type="password" placeholder="sk-..." />
+    </div>
+
+    <div class="actions">
+      <button class="btn primary" id="saveAiBtn">保存配置</button>
+      <button class="btn" id="testAiBtn">测试连接</button>
+    </div>
+
+    <div class="status" id="aiStatus"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,2145 @@
+// B站口播字幕提取器 + AI 总结与问答 - Content Script
+(() => {
+  if (window.__BILI_SUBTITLE_EXT_LOADED__) return;
+  window.__BILI_SUBTITLE_EXT_LOADED__ = true;
+
+  const DEFAULT_SETTINGS = {
+    autoFetch: true,
+    autoScroll: true,
+    defaultExpanded: true
+  };
+
+  const AI_PRESETS = {
+    deepseek: {
+      label: 'DeepSeek',
+      format: 'openai',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat'
+    },
+    openai: {
+      label: 'OpenAI',
+      format: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini'
+    },
+    gemini: {
+      label: 'Google Gemini',
+      format: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-2.5-flash'
+    },
+    anthropic: {
+      label: 'Anthropic Claude',
+      format: 'anthropic',
+      baseUrl: 'https://api.anthropic.com/v1',
+      model: 'claude-sonnet-4-20250514'
+    },
+    kimi: {
+      label: '月之暗面 Kimi',
+      format: 'openai',
+      baseUrl: 'https://api.moonshot.cn/v1',
+      model: 'moonshot-v1-8k'
+    },
+    siliconflow: {
+      label: '硅基流动 SiliconFlow',
+      format: 'openai',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'Qwen/Qwen2.5-7B-Instruct'
+    },
+    ollama: {
+      label: '本地 Ollama',
+      format: 'ollama',
+      baseUrl: 'http://localhost:11434',
+      model: 'qwen2.5:7b'
+    },
+    custom: {
+      label: '自定义兼容接口',
+      format: 'openai',
+      baseUrl: '',
+      model: ''
+    }
+  };
+
+  const DEFAULT_AI_CONFIG = {
+    preset: 'deepseek',
+    format: 'openai',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    apiKey: ''
+  };
+
+  let settings = { ...DEFAULT_SETTINGS };
+  let aiConfig = { ...DEFAULT_AI_CONFIG };
+
+  let state = {
+    videoKey: '',
+    videoInfo: null,
+    tracks: [],
+    activeTrackIndex: -1,
+    subtitles: [],
+    isLogin: true,
+    loading: false,
+    error: '',
+    expanded: true,
+    activeTab: 'subtitle', // 'subtitle' | 'ai'
+    viewMode: 'timeline', // 'timeline' | 'article'
+    searchQuery: '',
+    activeIndex: -1,
+    userScrollingUntil: 0,
+    // AI 状态
+    aiMessages: [], // [{ role: 'user'|'assistant', content: string, error?: boolean }]
+    aiGenerating: false,
+    aiShowConfig: false
+  };
+
+  let activeAiPort = null;
+
+  // ==================== 工具函数 ====================
+  function parseVideoFromUrl(urlStr = location.href) {
+    try {
+      const url = new URL(urlStr);
+      const path = url.pathname;
+      const page = Math.max(1, parseInt(url.searchParams.get('p') || '1', 10) || 1);
+
+      const bvMatch = path.match(/\/video\/(BV[0-9A-Za-z]+)/i);
+      if (bvMatch) {
+        return { bvid: bvMatch[1], aid: '', page, key: `${bvMatch[1]}_p${page}` };
+      }
+
+      const avMatch = path.match(/\/video\/av(\d+)/i);
+      if (avMatch) {
+        return { bvid: '', aid: avMatch[1], page, key: `av${avMatch[1]}_p${page}` };
+      }
+
+      if (path.startsWith('/list/')) {
+        const bvid = url.searchParams.get('bvid') || '';
+        const oid = url.searchParams.get('oid') || '';
+        if (bvid) return { bvid, aid: '', page, key: `${bvid}_p${page}` };
+        if (oid) return { bvid: '', aid: oid, page, key: `av${oid}_p${page}` };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+  }
+
+  function parseTimeToSeconds(timeStr) {
+    const parts = String(timeStr || '').split(':').map((n) => parseInt(n, 10));
+    if (parts.some((n) => Number.isNaN(n))) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return parts[0] || 0;
+  }
+
+  function formatSrtTime(sec) {
+    const msTotal = Math.max(0, Math.round((sec || 0) * 1000));
+    const h = Math.floor(msTotal / 3600000);
+    const m = Math.floor((msTotal % 3600000) / 60000);
+    const s = Math.floor((msTotal % 60000) / 1000);
+    const ms = msTotal % 1000;
+    const pad = (n, len = 2) => String(n).padStart(len, '0');
+    return `${pad(h)}:${pad(m)}:${pad(s)},${pad(ms, 3)}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function highlightText(text, query) {
+    const safeText = escapeHtml(text);
+    if (!query) return safeText;
+    const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(${escapedQuery})`, 'gi');
+    return safeText.replace(regex, '<mark class="bs-mark">$1</mark>');
+  }
+
+  // 轻量 Markdown 渲染 + 自动把 [MM:SS] 渲染成可点击跳转的时间胶囊
+  function renderMarkdown(md) {
+    let html = escapeHtml(md || '');
+
+    // 代码块 ```...```
+    html = html.replace(/```[\w-]*\n([\s\S]*?)```/g, '<pre class="bs-pre"><code>$1</code></pre>');
+    // 行内代码
+    html = html.replace(/`([^`\n]+)`/g, '<code class="bs-code">$1</code>');
+    // 标题
+    html = html.replace(/^###\s+(.+)$/gm, '<h4 class="bs-md-h">$1</h4>');
+    html = html.replace(/^##\s+(.+)$/gm, '<h3 class="bs-md-h">$1</h3>');
+    html = html.replace(/^#\s+(.+)$/gm, '<h3 class="bs-md-h">$1</h3>');
+    // 粗体
+    html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    // 无序列表
+    html = html.replace(/^\s*[-*•]\s+(.+)$/gm, '<div class="bs-md-li">• $1</div>');
+    // 有序列表
+    html = html.replace(/^\s*(\d+)\.\s+(.+)$/gm, '<div class="bs-md-li"><strong>$1.</strong> $2</div>');
+    // 时间戳链接：[01:23] / [1:02:30] / (01:23) / （01:23）
+    html = html.replace(/[\[（(](\d{1,2}:\d{2}(?::\d{2})?)[\]）)]/g, (_m, ts) => {
+      const sec = parseTimeToSeconds(ts);
+      return `<span class="bs-ts-link" data-sec="${sec}" title="点击跳转到 ${ts}">${ts}</span>`;
+    });
+    // 换行
+    html = html.replace(/\n{2,}/g, '<div class="bs-md-gap"></div>');
+    html = html.replace(/\n/g, '<br/>');
+    // 清理块级元素后的多余 br
+    html = html.replace(/(<\/h[34]>|<\/div>|<\/pre>)<br\/>/g, '$1');
+    return html;
+  }
+
+  function getVideoElement() {
+    return document.querySelector('video') || document.querySelector('bwp-video');
+  }
+
+  function seekTo(seconds) {
+    const video = getVideoElement();
+    if (!video) return;
+    try {
+      video.currentTime = Math.max(0, seconds);
+      if (video.paused && typeof video.play === 'function') {
+        video.play().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function buildPlainText(subtitles) {
+    return subtitles.map((s) => s.content).join('\n');
+  }
+
+  function buildArticleParagraphs(subtitles) {
+    if (!subtitles.length) return [];
+    const paragraphs = [];
+    let current = [];
+    let charCount = 0;
+
+    for (let i = 0; i < subtitles.length; i++) {
+      const item = subtitles[i];
+      const prev = subtitles[i - 1];
+      const gap = prev ? item.from - prev.to : 0;
+
+      if (current.length > 0 && (gap > 2.5 || charCount >= 180)) {
+        paragraphs.push({
+          from: current[0].from,
+          text: current.map((x) => x.content).join('，')
+        });
+        current = [];
+        charCount = 0;
+      }
+      current.push(item);
+      charCount += item.content.length;
+    }
+    if (current.length > 0) {
+      paragraphs.push({
+        from: current[0].from,
+        text: current.map((x) => x.content).join('，')
+      });
+    }
+    return paragraphs;
+  }
+
+  function buildTimestampedText(subtitles) {
+    return subtitles.map((s) => `[${formatTime(s.from)}] ${s.content}`).join('\n');
+  }
+
+  function buildSrtText(subtitles) {
+    return subtitles
+      .map((s, idx) => {
+        const end = s.to > s.from ? s.to : s.from + 2;
+        return `${idx + 1}\n${formatSrtTime(s.from)} --> ${formatSrtTime(end)}\n${s.content}\n`;
+      })
+      .join('\n');
+  }
+
+  function buildAiSystemPrompt() {
+    const title = state.videoInfo?.title || document.title || '未知视频';
+    const part = state.videoInfo?.partTitle ? `（分P：${state.videoInfo.partTitle}）` : '';
+    const author = state.videoInfo?.author || '未知UP主';
+
+    const MAX_CHARS = 28000;
+    let transcript = buildTimestampedText(state.subtitles);
+    if (transcript.length > MAX_CHARS) {
+      transcript = transcript.slice(0, MAX_CHARS) + '\n...（字幕过长，已截断后续部分）';
+    }
+
+    return [
+      '你是一个专业的 B 站视频内容分析与问答助手。请严格基于下面提供的视频口播字幕内容，使用简洁清晰的中文回答用户。',
+      '要求：',
+      '1. 忠实于视频口播内容，不要编造字幕中未提及的事实；如果字幕里没有相关信息，请明确说明。',
+      '2. 在总结要点或定位内容时，尽量在对应要点旁附上 `[MM:SS]` 格式的时间戳，方便用户一键点击跳转。',
+      '3. 结构清晰，适当使用标题和项目符号列表。',
+      '',
+      `视频标题：${title}${part}`,
+      `UP主：${author}`,
+      '',
+      '=== 以下是带时间戳的视频口播字幕 ===',
+      transcript
+    ].join('\n');
+  }
+
+  function isAiConfigured() {
+    if (!aiConfig.model || !aiConfig.model.trim()) return false;
+    if (aiConfig.format === 'ollama') return true;
+    return Boolean(aiConfig.apiKey && aiConfig.apiKey.trim());
+  }
+
+  function sanitizeFilename(name) {
+    return String(name || 'bilibili_subtitle')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .trim()
+      .slice(0, 80);
+  }
+
+  function downloadFile(content, filename, mime = 'text/plain;charset=utf-8') {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function copyToClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    }
+  }
+
+  // ==================== Shadow DOM UI 构建 ====================
+  const host = document.createElement('div');
+  host.id = 'bili-sub-ext-host';
+  host.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;z-index:2147483640;';
+  document.documentElement.appendChild(host);
+
+  const shadow = host.attachShadow({ mode: 'open' });
+
+  shadow.innerHTML = `
+    <style>
+      :host {
+        all: initial;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+
+      /* SVG 图标统一规范 */
+      .bs-svg {
+        display: inline-block;
+        vertical-align: middle;
+        flex-shrink: 0;
+      }
+
+      /* 折叠态悬浮胶囊 */
+      .bs-fab {
+        position: fixed;
+        top: 120px;
+        right: 18px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 13px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.96);
+        color: #18191c;
+        border: 1px solid rgba(251, 114, 153, 0.35);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 600;
+        user-select: none;
+        transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+        backdrop-filter: blur(10px);
+      }
+      .bs-fab:hover {
+        transform: translateY(-1px);
+        border-color: #fb7299;
+        box-shadow: 0 8px 24px rgba(251, 114, 153, 0.22);
+      }
+      .bs-fab-icon {
+        color: #fb7299;
+        display: flex;
+        align-items: center;
+      }
+      .bs-fab-badge {
+        background: #fb7299;
+        color: #fff;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 999px;
+        line-height: 16px;
+      }
+      .bs-hidden {
+        display: none !important;
+      }
+
+      /* 展开态主面板 */
+      .bs-panel {
+        position: fixed;
+        top: 84px;
+        right: 20px;
+        width: 392px;
+        height: 600px;
+        max-height: calc(100vh - 104px);
+        max-width: calc(100vw - 24px);
+        background: rgba(255, 255, 255, 0.97);
+        backdrop-filter: blur(14px);
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        border-radius: 14px;
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.14);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        color: #18191c;
+        font-size: 13px;
+      }
+
+      /* 顶部栏 */
+      .bs-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 14px;
+        background: linear-gradient(135deg, #fff5f8 0%, #f4fbff 100%);
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+        cursor: move;
+        user-select: none;
+        gap: 8px;
+      }
+      .bs-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .bs-logo {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: linear-gradient(135deg, #fb7299, #ff92ae);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+      .bs-title {
+        font-weight: 700;
+        font-size: 14px;
+        color: #18191c;
+        white-space: nowrap;
+      }
+      .bs-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+      .bs-select {
+        max-width: 118px;
+        height: 26px;
+        border-radius: 6px;
+        border: 1px solid rgba(0, 0, 0, 0.12);
+        background: #fff;
+        color: #18191c;
+        font-size: 12px;
+        padding: 0 6px;
+        outline: none;
+        cursor: pointer;
+      }
+      .bs-icon-btn {
+        width: 26px;
+        height: 26px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: #61666d;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        transition: background 0.15s, color 0.15s;
+      }
+      .bs-icon-btn:hover {
+        background: rgba(0, 0, 0, 0.06);
+        color: #18191c;
+      }
+
+      /* Tab 切换栏 */
+      .bs-tabs {
+        display: flex;
+        background: #fff;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+        padding: 0 12px;
+        gap: 6px;
+      }
+      .bs-tab {
+        flex: 1;
+        height: 36px;
+        border: none;
+        background: transparent;
+        color: #61666d;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        transition: color 0.15s;
+      }
+      .bs-tab:hover {
+        color: #18191c;
+      }
+      .bs-tab.active {
+        color: #fb7299;
+        font-weight: 700;
+      }
+      .bs-tab.active::after {
+        content: "";
+        position: absolute;
+        left: 18%;
+        right: 18%;
+        bottom: 0;
+        height: 2.5px;
+        border-radius: 999px;
+        background: #fb7299;
+      }
+      .bs-tab-pill {
+        font-size: 11px;
+        font-weight: 600;
+        background: rgba(0, 0, 0, 0.05);
+        color: #61666d;
+        padding: 0 6px;
+        border-radius: 999px;
+        line-height: 17px;
+      }
+      .bs-tab.active .bs-tab-pill {
+        background: #fff0f5;
+        color: #fb7299;
+      }
+
+      /* 视图容器 */
+      .bs-pane {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      /* 工具栏 */
+      .bs-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 12px;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+        background: #fafafa;
+      }
+      .bs-search {
+        flex: 1;
+        height: 28px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        border-radius: 7px;
+        padding: 0 10px;
+        font-size: 12px;
+        background: #fff;
+        color: #18191c;
+        outline: none;
+        min-width: 0;
+      }
+      .bs-search:focus {
+        border-color: #00aeec;
+      }
+      .bs-chip {
+        height: 28px;
+        padding: 0 9px;
+        border-radius: 7px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        background: #fff;
+        color: #61666d;
+        font-size: 12px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.15s;
+      }
+      .bs-chip:hover {
+        border-color: #00aeec;
+        color: #00aeec;
+      }
+      .bs-chip.active {
+        background: #e6f7ff;
+        border-color: #00aeec;
+        color: #008ac5;
+        font-weight: 600;
+      }
+
+      /* 字幕内容区 */
+      .bs-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 8px 10px;
+        scroll-behavior: smooth;
+      }
+      .bs-body::-webkit-scrollbar,
+      .bs-ai-chat::-webkit-scrollbar {
+        width: 6px;
+      }
+      .bs-body::-webkit-scrollbar-thumb,
+      .bs-ai-chat::-webkit-scrollbar-thumb {
+        background: rgba(0, 0, 0, 0.15);
+        border-radius: 999px;
+      }
+
+      /* 时间轴模式行 */
+      .bs-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 7px 9px;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background 0.12s;
+        line-height: 1.55;
+      }
+      .bs-item:hover {
+        background: #f5f7fa;
+      }
+      .bs-item.active {
+        background: #fff0f5;
+      }
+      .bs-item.active .bs-time {
+        background: #fb7299;
+        color: #fff;
+      }
+      .bs-item.active .bs-text {
+        color: #18191c;
+        font-weight: 600;
+      }
+      .bs-time {
+        flex-shrink: 0;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        color: #008ac5;
+        background: #ebf8ff;
+        padding: 2px 6px;
+        border-radius: 5px;
+        margin-top: 1px;
+        font-weight: 500;
+      }
+      .bs-text {
+        color: #2f3238;
+        word-break: break-word;
+        flex: 1;
+      }
+
+      /* 纯文本段落模式 */
+      .bs-para {
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        border-radius: 9px;
+        background: #f8f9fb;
+        line-height: 1.75;
+        color: #222529;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: border-color 0.15s, background 0.15s;
+      }
+      .bs-para:hover {
+        border-color: rgba(0, 174, 236, 0.35);
+        background: #f3faff;
+      }
+      .bs-para-time {
+        display: inline-block;
+        font-size: 11px;
+        color: #008ac5;
+        font-weight: 600;
+        margin-right: 6px;
+      }
+
+      .bs-mark {
+        background: #ffe58f;
+        color: #18191c;
+        border-radius: 2px;
+        padding: 0 2px;
+      }
+
+      /* 状态提示 */
+      .bs-state {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 24px 18px;
+        color: #61666d;
+        gap: 10px;
+      }
+      .bs-spinner {
+        width: 26px;
+        height: 26px;
+        border: 3px solid #f0f0f0;
+        border-top-color: #fb7299;
+        border-radius: 50%;
+        animation: bs-spin 0.8s linear infinite;
+      }
+      @keyframes bs-spin {
+        to { transform: rotate(360deg); }
+      }
+      .bs-state-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #18191c;
+      }
+      .bs-state-desc {
+        font-size: 12px;
+        line-height: 1.6;
+        color: #757a82;
+      }
+      .bs-retry-btn {
+        margin-top: 4px;
+        padding: 6px 14px;
+        border-radius: 8px;
+        border: none;
+        background: #fb7299;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .bs-retry-btn:hover {
+        background: #e85d86;
+      }
+
+      /* 底部导出操作栏 */
+      .bs-footer {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 12px;
+        border-top: 1px solid rgba(0, 0, 0, 0.06);
+        background: #fafafa;
+      }
+      .bs-btn {
+        flex: 1;
+        height: 30px;
+        border-radius: 7px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        background: #fff;
+        color: #18191c;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 0.15s;
+        white-space: nowrap;
+        padding: 0 8px;
+      }
+      .bs-btn:hover:not(:disabled) {
+        border-color: #fb7299;
+        color: #fb7299;
+      }
+      .bs-btn.primary {
+        background: #fb7299;
+        border-color: #fb7299;
+        color: #fff;
+        font-weight: 600;
+      }
+      .bs-btn.primary:hover:not(:disabled) {
+        background: #ea5e87;
+        color: #fff;
+      }
+      .bs-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .bs-btn-sm {
+        flex: 0 0 auto;
+      }
+
+      /* ==================== AI 总结与问答样式 ==================== */
+      .bs-ai-bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 12px;
+        background: #fafafa;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+        flex-wrap: wrap;
+      }
+      .bs-ai-quick {
+        height: 26px;
+        padding: 0 9px;
+        border-radius: 999px;
+        border: 1px solid rgba(251, 114, 153, 0.35);
+        background: #fff;
+        color: #d94c76;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        transition: all 0.15s;
+      }
+      .bs-ai-quick:hover:not(:disabled) {
+        background: #fb7299;
+        border-color: #fb7299;
+        color: #fff;
+      }
+      .bs-ai-quick.neutral {
+        border-color: rgba(0, 0, 0, 0.12);
+        color: #61666d;
+        font-weight: 500;
+      }
+      .bs-ai-quick.neutral:hover:not(:disabled) {
+        border-color: #00aeec;
+        background: #e6f7ff;
+        color: #008ac5;
+      }
+      .bs-ai-quick:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .bs-ai-spacer {
+        flex: 1;
+      }
+
+      /* 内嵌 API 快速配置表单 */
+      .bs-ai-config {
+        padding: 12px 14px;
+        background: #f8fafc;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        overflow-y: auto;
+      }
+      .bs-ai-config-title {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #18191c;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .bs-field {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .bs-field label {
+        font-size: 11px;
+        color: #61666d;
+        font-weight: 500;
+      }
+      .bs-input {
+        height: 29px;
+        border: 1px solid rgba(0, 0, 0, 0.14);
+        border-radius: 6px;
+        padding: 0 8px;
+        font-size: 12px;
+        background: #fff;
+        color: #18191c;
+        outline: none;
+        width: 100%;
+      }
+      .bs-input:focus {
+        border-color: #00aeec;
+      }
+      .bs-field-row {
+        display: flex;
+        gap: 8px;
+      }
+      .bs-field-row .bs-field {
+        flex: 1;
+      }
+      .bs-config-actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 2px;
+      }
+      .bs-config-status {
+        font-size: 11px;
+        min-height: 15px;
+        color: #61666d;
+      }
+      .bs-config-status.ok { color: #16a34a; }
+      .bs-config-status.err { color: #dc2626; }
+
+      /* 对话区 */
+      .bs-ai-chat {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .bs-msg {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        max-width: 100%;
+      }
+      .bs-msg.user {
+        align-items: flex-end;
+      }
+      .bs-msg.assistant {
+        align-items: flex-start;
+      }
+      .bs-bubble {
+        padding: 9px 12px;
+        border-radius: 11px;
+        line-height: 1.65;
+        font-size: 12.5px;
+        word-break: break-word;
+        max-width: 96%;
+      }
+      .bs-msg.user .bs-bubble {
+        background: #fb7299;
+        color: #fff;
+        border-bottom-right-radius: 4px;
+      }
+      .bs-msg.assistant .bs-bubble {
+        background: #f5f7fa;
+        color: #222529;
+        border: 1px solid rgba(0, 0, 0, 0.05);
+        border-bottom-left-radius: 4px;
+        width: 100%;
+      }
+      .bs-msg.assistant.error .bs-bubble {
+        background: #fff1f2;
+        border-color: #fecdd3;
+        color: #be123c;
+      }
+      .bs-msg-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: #8c9199;
+        padding: 0 2px;
+      }
+      .bs-mini-link {
+        border: none;
+        background: none;
+        color: #008ac5;
+        font-size: 11px;
+        cursor: pointer;
+        padding: 0;
+      }
+      .bs-mini-link:hover {
+        text-decoration: underline;
+      }
+
+      /* Markdown 元素 */
+      .bs-md-h {
+        margin: 8px 0 4px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #18191c;
+      }
+      .bs-md-h:first-child { margin-top: 0; }
+      .bs-md-li {
+        margin: 3px 0;
+        padding-left: 2px;
+      }
+      .bs-md-gap {
+        height: 7px;
+      }
+      .bs-code {
+        background: rgba(0, 0, 0, 0.06);
+        padding: 1px 4px;
+        border-radius: 4px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+      }
+      .bs-pre {
+        background: #1e293b;
+        color: #f8fafc;
+        padding: 8px 10px;
+        border-radius: 7px;
+        overflow-x: auto;
+        font-size: 11.5px;
+        margin: 6px 0;
+      }
+      .bs-ts-link {
+        display: inline-block;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        color: #008ac5;
+        background: #e6f7ff;
+        border: 1px solid rgba(0, 174, 236, 0.28);
+        padding: 0 5px;
+        border-radius: 4px;
+        cursor: pointer;
+        margin: 0 2px;
+        font-weight: 600;
+        line-height: 17px;
+      }
+      .bs-ts-link:hover {
+        background: #00aeec;
+        color: #fff;
+      }
+
+      /* 底部提问输入栏 */
+      .bs-ai-input-bar {
+        display: flex;
+        align-items: flex-end;
+        gap: 6px;
+        padding: 8px 10px;
+        border-top: 1px solid rgba(0, 0, 0, 0.06);
+        background: #fafafa;
+      }
+      .bs-textarea {
+        flex: 1;
+        min-height: 34px;
+        max-height: 88px;
+        resize: none;
+        border: 1px solid rgba(0, 0, 0, 0.12);
+        border-radius: 8px;
+        padding: 7px 10px;
+        font-size: 12.5px;
+        font-family: inherit;
+        background: #fff;
+        color: #18191c;
+        outline: none;
+        line-height: 1.45;
+      }
+      .bs-textarea:focus {
+        border-color: #fb7299;
+      }
+      .bs-send-btn {
+        height: 34px;
+        padding: 0 13px;
+        border-radius: 8px;
+        border: none;
+        background: #fb7299;
+        color: #fff;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 0.15s;
+      }
+      .bs-send-btn:hover:not(:disabled) {
+        background: #ea5e87;
+      }
+      .bs-send-btn.stop {
+        background: #ef4444;
+      }
+      .bs-send-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      /* Toast */
+      .bs-toast {
+        position: absolute;
+        left: 50%;
+        bottom: 54px;
+        transform: translateX(-50%) translateY(8px);
+        background: rgba(24, 25, 28, 0.88);
+        color: #fff;
+        font-size: 12px;
+        padding: 6px 14px;
+        border-radius: 999px;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s, transform 0.2s;
+        white-space: nowrap;
+      }
+      .bs-toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+    </style>
+
+    <div class="bs-fab bs-hidden" id="bsFab" title="展开B站口播字幕与AI面板">
+      <span class="bs-fab-icon">
+        <svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="3"/>
+          <path d="M6 12h4"/><path d="M14 12h4"/><path d="M6 16h8"/>
+        </svg>
+      </span>
+      <span>字幕 & AI</span>
+      <span class="bs-fab-badge" id="bsFabBadge">0</span>
+    </div>
+
+    <div class="bs-panel bs-hidden" id="bsPanel">
+      <div class="bs-header" id="bsHeader">
+        <div class="bs-title-wrap">
+          <div class="bs-logo">
+            <svg class="bs-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="16" rx="3"/>
+              <path d="M6 12h4"/><path d="M14 12h4"/><path d="M6 16h8"/>
+            </svg>
+          </div>
+          <span class="bs-title">BiliScript AI</span>
+        </div>
+        <div class="bs-header-actions">
+          <select class="bs-select bs-hidden" id="bsTrackSelect" title="切换字幕轨道"></select>
+          <button class="bs-icon-btn" id="bsRefreshBtn" title="重新获取字幕">
+            <svg class="bs-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <polyline points="21 3 21 9 15 9"/>
+            </svg>
+          </button>
+          <button class="bs-icon-btn" id="bsCollapseBtn" title="收起面板">
+            <svg class="bs-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="bs-tabs">
+        <button class="bs-tab active" id="bsTabSubtitle">
+          <svg class="bs-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="8" y1="13" x2="16" y2="13"/>
+            <line x1="8" y1="17" x2="13" y2="17"/>
+          </svg>
+          <span>口播字幕</span>
+          <span class="bs-tab-pill" id="bsCount">0</span>
+        </button>
+        <button class="bs-tab" id="bsTabAi">
+          <svg class="bs-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+            <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/>
+          </svg>
+          <span>AI 总结与问答</span>
+        </button>
+      </div>
+
+      <!-- Tab 1: 口播字幕 -->
+      <div class="bs-pane" id="bsPaneSubtitle">
+        <div class="bs-toolbar">
+          <input class="bs-search" id="bsSearch" type="text" placeholder="搜索字幕关键词..." />
+          <button class="bs-chip active" id="bsFollowBtn" title="自动跟随视频播放高亮滚动">跟随</button>
+          <button class="bs-chip" id="bsViewBtn" title="切换时间轴 / 纯文本段落模式">段落</button>
+        </div>
+
+        <div class="bs-body" id="bsBody"></div>
+
+        <div class="bs-footer">
+          <button class="bs-btn primary" id="bsCopyPlain" disabled>复制口播稿</button>
+          <button class="bs-btn" id="bsCopyTime" disabled>带时间复制</button>
+          <button class="bs-btn bs-btn-sm" id="bsExportTxt" disabled title="下载 TXT 文本">TXT</button>
+          <button class="bs-btn bs-btn-sm" id="bsExportSrt" disabled title="下载 SRT 字幕">SRT</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: AI 总结与问答 -->
+      <div class="bs-pane bs-hidden" id="bsPaneAi">
+        <div class="bs-ai-bar">
+          <button class="bs-ai-quick" id="bsAiSummarize">
+            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+            </svg>
+            <span>一键总结</span>
+          </button>
+          <button class="bs-ai-quick" id="bsAiKeypoints">
+            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <circle cx="12" cy="12" r="5"/>
+              <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
+            </svg>
+            <span>提炼干货</span>
+          </button>
+          <button class="bs-ai-quick" id="bsAiOutline">
+            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="8" y1="6" x2="21" y2="6"/>
+              <line x1="8" y1="12" x2="21" y2="12"/>
+              <line x1="8" y1="18" x2="21" y2="18"/>
+              <circle cx="4" cy="6" r="1" fill="currentColor"/>
+              <circle cx="4" cy="12" r="1" fill="currentColor"/>
+              <circle cx="4" cy="18" r="1" fill="currentColor"/>
+            </svg>
+            <span>章节大纲</span>
+          </button>
+          <span class="bs-ai-spacer"></span>
+          <button class="bs-ai-quick neutral" id="bsAiClear" title="清空当前对话">
+            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"/>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+              <path d="M10 11v6"/><path d="M14 11v6"/>
+            </svg>
+            <span>清空</span>
+          </button>
+          <button class="bs-ai-quick neutral" id="bsAiConfigToggle" title="配置 AI API">
+            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span>API</span>
+          </button>
+        </div>
+
+        <!-- 内嵌 API 配置面板 -->
+        <div class="bs-ai-config bs-hidden" id="bsAiConfigBox">
+          <div class="bs-ai-config-title">
+            <span>配置 AI API（支持多种接口格式）</span>
+            <button class="bs-mini-link" id="bsAiConfigClose">收起</button>
+          </div>
+          <div class="bs-field-row">
+            <div class="bs-field">
+              <label>服务商预设</label>
+              <select class="bs-input" id="bsCfgPreset">
+                <option value="deepseek">DeepSeek</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="kimi">月之暗面 Kimi</option>
+                <option value="siliconflow">硅基流动</option>
+                <option value="ollama">本地 Ollama</option>
+                <option value="custom">自定义兼容接口</option>
+              </select>
+            </div>
+            <div class="bs-field">
+              <label>API 格式</label>
+              <select class="bs-input" id="bsCfgFormat">
+                <option value="openai">OpenAI 兼容</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="ollama">Ollama 原生</option>
+              </select>
+            </div>
+          </div>
+          <div class="bs-field">
+            <label>Base URL（接口地址）</label>
+            <input class="bs-input" id="bsCfgBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" />
+          </div>
+          <div class="bs-field-row">
+            <div class="bs-field">
+              <label>模型名称（Model）</label>
+              <input class="bs-input" id="bsCfgModel" type="text" placeholder="deepseek-chat" />
+            </div>
+            <div class="bs-field">
+              <label>API Key（Ollama可留空）</label>
+              <input class="bs-input" id="bsCfgKey" type="password" placeholder="sk-..." />
+            </div>
+          </div>
+          <div class="bs-config-actions">
+            <button class="bs-btn primary" id="bsCfgSave">保存配置</button>
+            <button class="bs-btn" id="bsCfgTest">测试连接</button>
+          </div>
+          <div class="bs-config-status" id="bsCfgStatus"></div>
+        </div>
+
+        <div class="bs-ai-chat" id="bsAiChat"></div>
+
+        <div class="bs-ai-input-bar">
+          <textarea class="bs-textarea" id="bsAiInput" rows="1" placeholder="基于本视频口播内容提问... (Enter发送)"></textarea>
+          <button class="bs-send-btn" id="bsAiSend">发送</button>
+        </div>
+      </div>
+
+      <div class="bs-toast" id="bsToast"></div>
+    </div>
+  `;
+
+  // DOM 引用
+  const elFab = shadow.getElementById('bsFab');
+  const elFabBadge = shadow.getElementById('bsFabBadge');
+  const elPanel = shadow.getElementById('bsPanel');
+  const elHeader = shadow.getElementById('bsHeader');
+  const elCount = shadow.getElementById('bsCount');
+  const elTrackSelect = shadow.getElementById('bsTrackSelect');
+  const elRefreshBtn = shadow.getElementById('bsRefreshBtn');
+  const elCollapseBtn = shadow.getElementById('bsCollapseBtn');
+
+  const elTabSubtitle = shadow.getElementById('bsTabSubtitle');
+  const elTabAi = shadow.getElementById('bsTabAi');
+  const elPaneSubtitle = shadow.getElementById('bsPaneSubtitle');
+  const elPaneAi = shadow.getElementById('bsPaneAi');
+
+  const elSearch = shadow.getElementById('bsSearch');
+  const elFollowBtn = shadow.getElementById('bsFollowBtn');
+  const elViewBtn = shadow.getElementById('bsViewBtn');
+  const elBody = shadow.getElementById('bsBody');
+  const elCopyPlain = shadow.getElementById('bsCopyPlain');
+  const elCopyTime = shadow.getElementById('bsCopyTime');
+  const elExportTxt = shadow.getElementById('bsExportTxt');
+  const elExportSrt = shadow.getElementById('bsExportSrt');
+
+  const elAiSummarize = shadow.getElementById('bsAiSummarize');
+  const elAiKeypoints = shadow.getElementById('bsAiKeypoints');
+  const elAiOutline = shadow.getElementById('bsAiOutline');
+  const elAiClear = shadow.getElementById('bsAiClear');
+  const elAiConfigToggle = shadow.getElementById('bsAiConfigToggle');
+  const elAiConfigBox = shadow.getElementById('bsAiConfigBox');
+  const elAiConfigClose = shadow.getElementById('bsAiConfigClose');
+  const elCfgPreset = shadow.getElementById('bsCfgPreset');
+  const elCfgFormat = shadow.getElementById('bsCfgFormat');
+  const elCfgBaseUrl = shadow.getElementById('bsCfgBaseUrl');
+  const elCfgModel = shadow.getElementById('bsCfgModel');
+  const elCfgKey = shadow.getElementById('bsCfgKey');
+  const elCfgSave = shadow.getElementById('bsCfgSave');
+  const elCfgTest = shadow.getElementById('bsCfgTest');
+  const elCfgStatus = shadow.getElementById('bsCfgStatus');
+  const elAiChat = shadow.getElementById('bsAiChat');
+  const elAiInput = shadow.getElementById('bsAiInput');
+  const elAiSend = shadow.getElementById('bsAiSend');
+
+  const elToast = shadow.getElementById('bsToast');
+
+  let toastTimer = null;
+  function showToast(msg) {
+    elToast.textContent = msg;
+    elToast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => elToast.classList.remove('show'), 2200);
+  }
+
+  // ==================== 渲染逻辑 ====================
+  function updateVisibility() {
+    const hasVideo = Boolean(parseVideoFromUrl());
+    if (!hasVideo) {
+      elFab.classList.add('bs-hidden');
+      elPanel.classList.add('bs-hidden');
+      return;
+    }
+    if (state.expanded) {
+      elPanel.classList.remove('bs-hidden');
+      elFab.classList.add('bs-hidden');
+    } else {
+      elPanel.classList.add('bs-hidden');
+      elFab.classList.remove('bs-hidden');
+    }
+  }
+
+  function updateTabs() {
+    const isSub = state.activeTab === 'subtitle';
+    elTabSubtitle.classList.toggle('active', isSub);
+    elTabAi.classList.toggle('active', !isSub);
+    elPaneSubtitle.classList.toggle('bs-hidden', !isSub);
+    elPaneAi.classList.toggle('bs-hidden', isSub);
+
+    if (!isSub) {
+      if (!isAiConfigured()) {
+        state.aiShowConfig = true;
+      }
+      renderAiConfigBox();
+      renderAiChat();
+    }
+  }
+
+  function updateToolbarAndFooter() {
+    const count = state.subtitles.length;
+    elCount.textContent = String(count);
+    elFabBadge.textContent = state.loading ? '...' : String(count);
+
+    elFollowBtn.classList.toggle('active', settings.autoScroll);
+    elViewBtn.classList.toggle('active', state.viewMode === 'article');
+    elViewBtn.textContent = state.viewMode === 'article' ? '时间轴' : '段落';
+
+    const hasSubtitles = count > 0 && !state.loading;
+    elCopyPlain.disabled = !hasSubtitles;
+    elCopyTime.disabled = !hasSubtitles;
+    elExportTxt.disabled = !hasSubtitles;
+    elExportSrt.disabled = !hasSubtitles;
+
+    // AI 快捷按钮状态
+    const aiDisabled = !hasSubtitles || state.aiGenerating;
+    elAiSummarize.disabled = aiDisabled;
+    elAiKeypoints.disabled = aiDisabled;
+    elAiOutline.disabled = aiDisabled;
+    elAiClear.disabled = state.aiMessages.length === 0 || state.aiGenerating;
+
+    elAiSend.textContent = state.aiGenerating ? '停止' : '发送';
+    elAiSend.classList.toggle('stop', state.aiGenerating);
+    elAiSend.disabled = !state.aiGenerating && !hasSubtitles;
+
+    // 轨道下拉框
+    if (state.tracks.length > 0) {
+      elTrackSelect.classList.remove('bs-hidden');
+      elTrackSelect.innerHTML = state.tracks
+        .map(
+          (t, i) =>
+            `<option value="${i}" ${i === state.activeTrackIndex ? 'selected' : ''}>${escapeHtml(
+              t.lanDoc
+            )}</option>`
+        )
+        .join('');
+    } else {
+      elTrackSelect.classList.add('bs-hidden');
+      elTrackSelect.innerHTML = '';
+    }
+  }
+
+  function renderBody() {
+    updateToolbarAndFooter();
+
+    if (state.loading) {
+      elBody.innerHTML = `
+        <div class="bs-state">
+          <div class="bs-spinner"></div>
+          <div class="bs-state-title">正在自动提取口播字幕...</div>
+          <div class="bs-state-desc">正在读取视频字幕轨道，请稍候</div>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.error) {
+      const isInvalidated = String(state.error).includes('Extension context invalidated');
+      const title = isInvalidated ? '插件已更新，请刷新当前页面' : '获取字幕失败';
+      const desc = isInvalidated
+        ? '插件刚刚重新加载，当前页面需要刷新一次才能重新连接插件（无需配置 AI API 也能正常查看口播字幕）。'
+        : state.error;
+      const btnText = isInvalidated ? '立即刷新页面' : '重新获取';
+      elBody.innerHTML = `
+        <div class="bs-state">
+          <div class="bs-state-title">${escapeHtml(title)}</div>
+          <div class="bs-state-desc">${escapeHtml(desc)}</div>
+          <button class="bs-retry-btn" id="bsRetryBtn">${escapeHtml(btnText)}</button>
+        </div>
+      `;
+      const retryBtn = shadow.getElementById('bsRetryBtn');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', () => {
+          if (isInvalidated) {
+            location.reload();
+          } else {
+            loadCurrentVideoSubtitles(true);
+          }
+        });
+      }
+      return;
+    }
+
+    if (!state.subtitles.length) {
+      const desc = !state.isLogin
+        ? '未检测到 B 站登录状态。B 站的 AI 口播字幕需要登录后才可获取，请先登录 B 站账号后再点刷新。'
+        : '该视频目前没有 AI 生成字幕或 UP 主上传的 CC 字幕（部分纯音乐/新发布视频可能尚未生成）。';
+      elBody.innerHTML = `
+        <div class="bs-state">
+          <div class="bs-state-title">暂无可用口播字幕</div>
+          <div class="bs-state-desc">${escapeHtml(desc)}</div>
+          <button class="bs-retry-btn" id="bsRetryBtn">重新检测</button>
+        </div>
+      `;
+      const retryBtn = shadow.getElementById('bsRetryBtn');
+      if (retryBtn) retryBtn.addEventListener('click', () => loadCurrentVideoSubtitles(true));
+      return;
+    }
+
+    const query = state.searchQuery.trim();
+    const filtered = query
+      ? state.subtitles.filter((item) => item.content.toLowerCase().includes(query.toLowerCase()))
+      : state.subtitles;
+
+    if (!filtered.length) {
+      elBody.innerHTML = `
+        <div class="bs-state">
+          <div class="bs-state-title">未找到匹配内容</div>
+          <div class="bs-state-desc">没有包含「${escapeHtml(query)}」的字幕句子</div>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.viewMode === 'article') {
+      const paragraphs = buildArticleParagraphs(filtered);
+      elBody.innerHTML = paragraphs
+        .map(
+          (p) => `
+          <div class="bs-para" data-from="${p.from}" title="点击跳转到 ${formatTime(p.from)}">
+            <span class="bs-para-time">[${formatTime(p.from)}]</span>${highlightText(p.text, query)}
+          </div>
+        `
+        )
+        .join('');
+    } else {
+      elBody.innerHTML = filtered
+        .map(
+          (item) => `
+          <div class="bs-item ${item.index === state.activeIndex ? 'active' : ''}" data-index="${item.index}" data-from="${item.from}">
+            <span class="bs-time">${formatTime(item.from)}</span>
+            <span class="bs-text">${highlightText(item.content, query)}</span>
+          </div>
+        `
+        )
+        .join('');
+    }
+  }
+
+  function renderAiConfigBox() {
+    elAiConfigBox.classList.toggle('bs-hidden', !state.aiShowConfig);
+    if (state.aiShowConfig) {
+      elCfgPreset.value = aiConfig.preset || 'custom';
+      elCfgFormat.value = aiConfig.format || 'openai';
+      elCfgBaseUrl.value = aiConfig.baseUrl || '';
+      elCfgModel.value = aiConfig.model || '';
+      elCfgKey.value = aiConfig.apiKey || '';
+    }
+  }
+
+  function renderAiChat(scrollToBottom = true) {
+    updateToolbarAndFooter();
+
+    if (!state.subtitles.length && !state.aiMessages.length) {
+      elAiChat.innerHTML = `
+        <div class="bs-state">
+          <div class="bs-state-title">等待视频口播字幕</div>
+          <div class="bs-state-desc">当前视频尚无可用字幕，获取字幕后即可使用 AI 总结与口播问答。</div>
+        </div>
+      `;
+      return;
+    }
+
+    if (!state.aiMessages.length) {
+      const configured = isAiConfigured();
+      elAiChat.innerHTML = `
+        <div class="bs-state">
+          <div class="bs-state-title">${configured ? '已就绪，随时提问或一键总结' : '请先配置你的 AI API'}</div>
+          <div class="bs-state-desc">
+            ${
+              configured
+                ? `当前模型：<strong>${escapeHtml(aiConfig.model)}</strong>（${escapeHtml(
+                    aiConfig.format.toUpperCase()
+                  )} 格式）<br/>点击上方「一键总结」或直接在下方针对本视频口播内容提问，AI 回复中的时间戳可一键跳转视频。`
+                : '支持 OpenAI 兼容（DeepSeek / Kimi / 硅基流动 / 中转站）、Anthropic Claude、Google Gemini 与本地 Ollama。'
+            }
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    elAiChat.innerHTML = state.aiMessages
+      .map((msg, idx) => {
+        if (msg.role === 'user') {
+          return `
+            <div class="bs-msg user">
+              <div class="bs-bubble">${escapeHtml(msg.content).replace(/\n/g, '<br/>')}</div>
+            </div>
+          `;
+        }
+        const isLastStreaming = state.aiGenerating && idx === state.aiMessages.length - 1;
+        const bodyHtml = msg.content
+          ? renderMarkdown(msg.content)
+          : isLastStreaming
+          ? '<span style="color:#8c9199;">正在思考并阅读口播字幕...</span>'
+          : '';
+        return `
+          <div class="bs-msg assistant ${msg.error ? 'error' : ''}">
+            <div class="bs-bubble">${bodyHtml}</div>
+            ${
+              !isLastStreaming && msg.content && !msg.error
+                ? `<div class="bs-msg-meta">
+                     <span>${escapeHtml(aiConfig.model)}</span>
+                     <button class="bs-mini-link" data-copy-idx="${idx}">复制回答</button>
+                   </div>`
+                : ''
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    if (scrollToBottom) {
+      elAiChat.scrollTop = elAiChat.scrollHeight;
+    }
+  }
+
+  // ==================== AI 流式对话 ====================
+  function abortAiStream() {
+    if (activeAiPort) {
+      try {
+        activeAiPort.postMessage({ type: 'ABORT' });
+        activeAiPort.disconnect();
+      } catch (_) {}
+      activeAiPort = null;
+    }
+    state.aiGenerating = false;
+  }
+
+  function sendAiPrompt(userText) {
+    const text = String(userText || '').trim();
+    if (!text) return;
+
+    if (!state.subtitles.length) {
+      showToast('当前视频暂无字幕，无法进行 AI 分析');
+      return;
+    }
+
+    if (!isAiConfigured()) {
+      state.activeTab = 'ai';
+      state.aiShowConfig = true;
+      updateTabs();
+      showToast('请先填写并保存 AI API 配置');
+      return;
+    }
+
+    abortAiStream();
+
+    state.activeTab = 'ai';
+    state.aiShowConfig = false;
+    state.aiMessages.push({ role: 'user', content: text });
+    const historyToSend = state.aiMessages
+      .filter((m) => !m.error && m.content)
+      .slice(-12)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    state.aiMessages.push({ role: 'assistant', content: '' });
+    state.aiGenerating = true;
+    updateTabs();
+
+    const assistantIdx = state.aiMessages.length - 1;
+    const port = chrome.runtime.connect({ name: 'ai-stream' });
+    activeAiPort = port;
+
+    port.onMessage.addListener((msg) => {
+      if (port !== activeAiPort) return;
+      if (msg.type === 'CHUNK') {
+        state.aiMessages[assistantIdx].content += msg.chunk || '';
+        renderAiChat(true);
+      } else if (msg.type === 'DONE') {
+        state.aiGenerating = false;
+        activeAiPort = null;
+        try { port.disconnect(); } catch (_) {}
+        if (!state.aiMessages[assistantIdx].content.trim()) {
+          state.aiMessages[assistantIdx].content = '（模型未返回内容）';
+        }
+        renderAiChat(true);
+      } else if (msg.type === 'ABORTED') {
+        state.aiGenerating = false;
+        activeAiPort = null;
+        if (!state.aiMessages[assistantIdx].content.trim()) {
+          state.aiMessages[assistantIdx].content = '（已停止生成）';
+        }
+        renderAiChat(false);
+      } else if (msg.type === 'ERROR') {
+        state.aiGenerating = false;
+        activeAiPort = null;
+        try { port.disconnect(); } catch (_) {}
+        state.aiMessages[assistantIdx].error = true;
+        state.aiMessages[assistantIdx].content = msg.error || 'AI 请求失败';
+        renderAiChat(true);
+      }
+    });
+
+    port.onDisconnect.addListener(() => {
+      if (port === activeAiPort && state.aiGenerating) {
+        state.aiGenerating = false;
+        activeAiPort = null;
+        renderAiChat(false);
+      }
+    });
+
+    port.postMessage({
+      type: 'START_AI_CHAT',
+      payload: {
+        config: aiConfig,
+        systemPrompt: buildAiSystemPrompt(),
+        messages: historyToSend
+      }
+    });
+  }
+
+  // ==================== 数据拉取 ====================
+  let currentRequestId = 0;
+
+  async function loadCurrentVideoSubtitles(force = false) {
+    const parsed = parseVideoFromUrl();
+    updateVisibility();
+    if (!parsed) return;
+    if (!force && parsed.key === state.videoKey) return;
+
+    // 切换视频时重置 AI 对话
+    abortAiStream();
+    state.aiMessages = [];
+
+    state.videoKey = parsed.key;
+    state.loading = true;
+    state.error = '';
+    state.subtitles = [];
+    state.tracks = [];
+    state.activeTrackIndex = -1;
+    state.activeIndex = -1;
+    renderBody();
+    if (state.activeTab === 'ai') renderAiChat();
+
+    const reqId = ++currentRequestId;
+
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'GET_VIDEO_SUBTITLES',
+        payload: {
+          bvid: parsed.bvid,
+          aid: parsed.aid,
+          page: parsed.page
+        }
+      });
+
+      if (reqId !== currentRequestId) return;
+
+      if (!res || !res.ok) {
+        state.loading = false;
+        state.error = res?.error || '无法连接到扩展后台服务';
+        renderBody();
+        if (state.activeTab === 'ai') renderAiChat();
+        return;
+      }
+
+      state.loading = false;
+      state.videoInfo = res.videoInfo;
+      state.tracks = res.tracks || [];
+      state.activeTrackIndex = res.activeTrackIndex ?? -1;
+      state.subtitles = res.subtitles || [];
+      state.isLogin = res.isLogin !== false;
+      renderBody();
+      if (state.activeTab === 'ai') renderAiChat();
+    } catch (err) {
+      if (reqId !== currentRequestId) return;
+      state.loading = false;
+      state.error = err?.message || '请求字幕时发生异常';
+      renderBody();
+      if (state.activeTab === 'ai') renderAiChat();
+    }
+  }
+
+  async function switchTrack(trackIndex) {
+    const track = state.tracks[trackIndex];
+    if (!track) return;
+
+    state.activeTrackIndex = trackIndex;
+    state.loading = true;
+    state.error = '';
+    renderBody();
+
+    const reqId = ++currentRequestId;
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'FETCH_SUBTITLE_TRACK',
+        payload: { url: track.url }
+      });
+      if (reqId !== currentRequestId) return;
+
+      state.loading = false;
+      if (!res || !res.ok) {
+        state.error = res?.error || '切换字幕失败';
+      } else {
+        state.subtitles = res.subtitles || [];
+        state.activeIndex = -1;
+      }
+      renderBody();
+    } catch (err) {
+      if (reqId !== currentRequestId) return;
+      state.loading = false;
+      state.error = err?.message || '切换字幕异常';
+      renderBody();
+    }
+  }
+
+  // ==================== 播放器实时同步 ====================
+  function syncWithPlayer() {
+    if (!state.subtitles.length || state.viewMode !== 'timeline' || state.activeTab !== 'subtitle') return;
+    const video = getVideoElement();
+    if (!video) return;
+
+    const currentTime = Number(video.currentTime) || 0;
+    let lo = 0;
+    let hi = state.subtitles.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const item = state.subtitles[mid];
+      if (currentTime >= item.from && currentTime <= item.to + 0.3) {
+        found = item.index;
+        break;
+      } else if (currentTime < item.from) {
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+
+    if (found === state.activeIndex) return;
+    state.activeIndex = found;
+
+    const prevActive = elBody.querySelector('.bs-item.active');
+    if (prevActive) prevActive.classList.remove('active');
+
+    if (found !== -1) {
+      const nextActive = elBody.querySelector(`.bs-item[data-index="${found}"]`);
+      if (nextActive) {
+        nextActive.classList.add('active');
+        if (settings.autoScroll && state.expanded && Date.now() > state.userScrollingUntil) {
+          const bodyRect = elBody.getBoundingClientRect();
+          const itemRect = nextActive.getBoundingClientRect();
+          const offset = itemRect.top - bodyRect.top - bodyRect.height / 2 + itemRect.height / 2;
+          elBody.scrollTop += offset;
+        }
+      }
+    }
+  }
+
+  // ==================== 面板拖拽 ====================
+  function initDrag() {
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let initLeft = 0;
+    let initTop = 0;
+
+    elHeader.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button, select, input')) return;
+      dragging = true;
+      const rect = elPanel.getBoundingClientRect();
+      startX = e.clientX;
+      startY = e.clientY;
+      initLeft = rect.left;
+      initTop = rect.top;
+      elPanel.style.right = 'auto';
+      elPanel.style.left = `${initLeft}px`;
+      elPanel.style.top = `${initTop}px`;
+      e.preventDefault();
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      const maxLeft = Math.max(0, window.innerWidth - elPanel.offsetWidth);
+      const maxTop = Math.max(0, window.innerHeight - 48);
+      elPanel.style.left = `${Math.max(0, Math.min(maxLeft, initLeft + dx))}px`;
+      elPanel.style.top = `${Math.max(0, Math.min(maxTop, initTop + dy))}px`;
+    });
+
+    window.addEventListener('mouseup', () => {
+      dragging = false;
+    });
+  }
+
+  // ==================== 事件绑定 ====================
+  elFab.addEventListener('click', () => {
+    state.expanded = true;
+    updateVisibility();
+    if (!state.videoKey && !state.loading) {
+      loadCurrentVideoSubtitles(true);
+    }
+  });
+
+  elCollapseBtn.addEventListener('click', () => {
+    state.expanded = false;
+    updateVisibility();
+  });
+
+  elRefreshBtn.addEventListener('click', () => {
+    loadCurrentVideoSubtitles(true);
+    showToast('正在重新获取字幕...');
+  });
+
+  elTabSubtitle.addEventListener('click', () => {
+    state.activeTab = 'subtitle';
+    updateTabs();
+  });
+
+  elTabAi.addEventListener('click', () => {
+    state.activeTab = 'ai';
+    updateTabs();
+  });
+
+  elTrackSelect.addEventListener('change', (e) => {
+    const idx = parseInt(e.target.value, 10);
+    if (!Number.isNaN(idx)) switchTrack(idx);
+  });
+
+  elSearch.addEventListener('input', (e) => {
+    state.searchQuery = e.target.value || '';
+    renderBody();
+  });
+
+  elFollowBtn.addEventListener('click', () => {
+    settings.autoScroll = !settings.autoScroll;
+    chrome.storage.sync.set({ autoScroll: settings.autoScroll });
+    updateToolbarAndFooter();
+    showToast(settings.autoScroll ? '已开启播放跟随' : '已关闭播放跟随');
+  });
+
+  elViewBtn.addEventListener('click', () => {
+    state.viewMode = state.viewMode === 'timeline' ? 'article' : 'timeline';
+    renderBody();
+  });
+
+  elBody.addEventListener(
+    'wheel',
+    () => {
+      state.userScrollingUntil = Date.now() + 4000;
+    },
+    { passive: true }
+  );
+
+  elBody.addEventListener('click', (e) => {
+    const row = e.target.closest('.bs-item, .bs-para');
+    if (!row) return;
+    const from = parseFloat(row.dataset.from);
+    if (!Number.isNaN(from)) seekTo(from);
+  });
+
+  elCopyPlain.addEventListener('click', async () => {
+    if (!state.subtitles.length) return;
+    const ok = await copyToClipboard(buildPlainText(state.subtitles));
+    showToast(ok ? `已复制全部 ${state.subtitles.length} 句纯文本` : '复制失败');
+  });
+
+  elCopyTime.addEventListener('click', async () => {
+    if (!state.subtitles.length) return;
+    const ok = await copyToClipboard(buildTimestampedText(state.subtitles));
+    showToast(ok ? '已复制带时间戳字幕' : '复制失败');
+  });
+
+  elExportTxt.addEventListener('click', () => {
+    if (!state.subtitles.length) return;
+    const title = state.videoInfo?.title || state.videoKey || 'bilibili_subtitle';
+    const part = state.videoInfo?.partTitle ? `_${state.videoInfo.partTitle}` : '';
+    const header = `${title}${part ? ` - ${state.videoInfo.partTitle}` : ''}\n${location.href}\n\n`;
+    downloadFile(header + buildTimestampedText(state.subtitles), `${sanitizeFilename(title + part)}.txt`);
+    showToast('已下载 TXT 字幕文件');
+  });
+
+  elExportSrt.addEventListener('click', () => {
+    if (!state.subtitles.length) return;
+    const title = state.videoInfo?.title || state.videoKey || 'bilibili_subtitle';
+    const part = state.videoInfo?.partTitle ? `_${state.videoInfo.partTitle}` : '';
+    downloadFile(buildSrtText(state.subtitles), `${sanitizeFilename(title + part)}.srt`);
+    showToast('已下载 SRT 字幕文件');
+  });
+
+  // AI 快捷按钮
+  elAiSummarize.addEventListener('click', () => {
+    sendAiPrompt(
+      '请帮我全面总结这个视频的内容，包括：\n1. 一句话核心主题\n2. 核心要点与逻辑脉络（请附带 [MM:SS] 时间戳）\n3. 最终结论或行动建议'
+    );
+  });
+
+  elAiKeypoints.addEventListener('click', () => {
+    sendAiPrompt('请从口播内容中提炼最有价值的干货知识点、数据或方法论，按条列出并附带 [MM:SS] 时间戳。');
+  });
+
+  elAiOutline.addEventListener('click', () => {
+    sendAiPrompt('请按时间顺序为这个视频生成清晰的章节大纲，每个章节标注起始时间 [MM:SS] 和内容概括。');
+  });
+
+  elAiClear.addEventListener('click', () => {
+    abortAiStream();
+    state.aiMessages = [];
+    renderAiChat();
+  });
+
+  elAiConfigToggle.addEventListener('click', () => {
+    state.aiShowConfig = !state.aiShowConfig;
+    elCfgStatus.textContent = '';
+    elCfgStatus.className = 'bs-config-status';
+    renderAiConfigBox();
+  });
+
+  elAiConfigClose.addEventListener('click', () => {
+    state.aiShowConfig = false;
+    renderAiConfigBox();
+  });
+
+  elCfgPreset.addEventListener('change', () => {
+    const preset = AI_PRESETS[elCfgPreset.value];
+    if (preset && elCfgPreset.value !== 'custom') {
+      elCfgFormat.value = preset.format;
+      elCfgBaseUrl.value = preset.baseUrl;
+      elCfgModel.value = preset.model;
+    }
+  });
+
+  function readConfigForm() {
+    return {
+      preset: elCfgPreset.value,
+      format: elCfgFormat.value,
+      baseUrl: elCfgBaseUrl.value.trim(),
+      model: elCfgModel.value.trim(),
+      apiKey: elCfgKey.value.trim()
+    };
+  }
+
+  elCfgSave.addEventListener('click', () => {
+    aiConfig = readConfigForm();
+    chrome.storage.local.set({ aiConfig }, () => {
+      elCfgStatus.textContent = '配置已保存！';
+      elCfgStatus.className = 'bs-config-status ok';
+      showToast('AI API 配置已保存');
+      setTimeout(() => {
+        state.aiShowConfig = false;
+        renderAiConfigBox();
+        renderAiChat();
+      }, 450);
+    });
+  });
+
+  elCfgTest.addEventListener('click', async () => {
+    const testCfg = readConfigForm();
+    elCfgStatus.textContent = '正在测试连接...';
+    elCfgStatus.className = 'bs-config-status';
+    elCfgTest.disabled = true;
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'TEST_AI_CONFIG',
+        payload: testCfg
+      });
+      if (res && res.ok) {
+        elCfgStatus.textContent = `连接成功！模型返回：${res.reply}`;
+        elCfgStatus.className = 'bs-config-status ok';
+      } else {
+        elCfgStatus.textContent = res?.error || '连接失败';
+        elCfgStatus.className = 'bs-config-status err';
+      }
+    } catch (err) {
+      elCfgStatus.textContent = err?.message || '测试请求异常';
+      elCfgStatus.className = 'bs-config-status err';
+    } finally {
+      elCfgTest.disabled = false;
+    }
+  });
+
+  elAiChat.addEventListener('click', async (e) => {
+    const tsEl = e.target.closest('.bs-ts-link');
+    if (tsEl) {
+      const sec = parseFloat(tsEl.dataset.sec);
+      if (!Number.isNaN(sec)) {
+        seekTo(sec);
+        showToast(`已跳转到 ${formatTime(sec)}`);
+      }
+      return;
+    }
+
+    const copyBtn = e.target.closest('[data-copy-idx]');
+    if (copyBtn) {
+      const idx = parseInt(copyBtn.dataset.copyIdx, 10);
+      const msg = state.aiMessages[idx];
+      if (msg && msg.content) {
+        const ok = await copyToClipboard(msg.content);
+        showToast(ok ? '已复制 AI 回答' : '复制失败');
+      }
+    }
+  });
+
+  elAiSend.addEventListener('click', () => {
+    if (state.aiGenerating) {
+      abortAiStream();
+      renderAiChat(false);
+      return;
+    }
+    const val = elAiInput.value.trim();
+    if (!val) return;
+    elAiInput.value = '';
+    elAiInput.style.height = 'auto';
+    sendAiPrompt(val);
+  });
+
+  elAiInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      elAiSend.click();
+    }
+  });
+
+  elAiInput.addEventListener('input', () => {
+    elAiInput.style.height = 'auto';
+    elAiInput.style.height = `${Math.min(88, elAiInput.scrollHeight)}px`;
+  });
+
+  // 监听来自 Popup 的实时设置更新
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'sync') {
+      if (changes.autoFetch) settings.autoFetch = changes.autoFetch.newValue;
+      if (changes.autoScroll) settings.autoScroll = changes.autoScroll.newValue;
+      if (changes.defaultExpanded) settings.defaultExpanded = changes.defaultExpanded.newValue;
+      updateToolbarAndFooter();
+    }
+    if (area === 'local' && changes.aiConfig) {
+      aiConfig = { ...DEFAULT_AI_CONFIG, ...(changes.aiConfig.newValue || {}) };
+      if (state.activeTab === 'ai') {
+        renderAiConfigBox();
+        renderAiChat(false);
+      }
+    }
+  });
+
+  // ==================== 启动初始化 ====================
+  initDrag();
+
+  Promise.all([
+    new Promise((resolve) => chrome.storage.sync.get(DEFAULT_SETTINGS, resolve)),
+    new Promise((resolve) => chrome.storage.local.get({ aiConfig: DEFAULT_AI_CONFIG }, resolve))
+  ]).then(([storedSettings, storedLocal]) => {
+    settings = { ...DEFAULT_SETTINGS, ...storedSettings };
+    aiConfig = { ...DEFAULT_AI_CONFIG, ...(storedLocal.aiConfig || {}) };
+    state.expanded = settings.defaultExpanded;
+    updateVisibility();
+
+    if (settings.autoFetch) {
+      loadCurrentVideoSubtitles(true);
+    } else {
+      renderBody();
+    }
+  });
+
+  // 监听 B站 SPA 切视频/切分P
+  let lastHref = location.href;
+  setInterval(() => {
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      const parsed = parseVideoFromUrl(lastHref);
+      updateVisibility();
+      if (parsed && parsed.key !== state.videoKey) {
+        if (settings.autoFetch) {
+          loadCurrentVideoSubtitles(false);
+        } else {
+          abortAiStream();
+          state.videoKey = '';
+          state.subtitles = [];
+          state.aiMessages = [];
+          renderBody();
+          if (state.activeTab === 'ai') renderAiChat();
+        }
+      }
+    }
+  }, 600);
+
+  window.addEventListener('popstate', () => {
+    if (settings.autoFetch) {
+      loadCurrentVideoSubtitles(false);
+    }
+  });
+
+  // 每 300ms 同步一次播放进度
+  setInterval(syncWithPlayer, 300);
+})();

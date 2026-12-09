@@ -1,0 +1,21 @@
+# macOS / OS
+.DS_Store
+Thumbs.db
+
+# Environment & Secrets
+.env
+.env.*
+*.local
+*.key
+*.pem
+
+# Editors & IDE
+.vscode/
+.idea/
+*.swp
+
+# Build / Package artifacts
+*.zip
+*.crx
+dist/
+node_modules/
