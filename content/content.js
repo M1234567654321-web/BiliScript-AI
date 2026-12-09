@@ -156,6 +156,32 @@
       .replace(/"/g, '&quot;');
   }
 
+  function stripMarkdownToCleanText(md) {
+    return String(md || '')
+      .replace(/\r\n/g, '\n')
+      // 去掉代码块围栏，保留内部内容
+      .replace(/```[\w-]*\n?([\s\S]*?)```/g, '$1')
+      // 去掉标题符号 ### / ## / #
+      .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+      // 去掉引用前缀 >
+      .replace(/^\s*>\s?/gm, '')
+      // 去掉分割线
+      .replace(/^\s*([-*_]){3,}\s*$/gm, '')
+      // 链接 [text](url) -> text
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+      // 去掉粗体/斜体/删除线/行内代码
+      .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+      .replace(/__([^_\n]+)__/g, '$1')
+      .replace(/\*([^*\n]+)\*/g, '$1')
+      .replace(/~~([^~\n]+)~~/g, '$1')
+      .replace(/`([^`\n]+)`/g, '$1')
+      // 无序列表统一为干净圆点
+      .replace(/^\s*[-*]\s+/gm, '• ')
+      // 合并多余空行
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   function highlightText(text, query) {
     const safeText = escapeHtml(text);
     if (!query) return safeText;
@@ -2045,8 +2071,9 @@
       const idx = parseInt(copyBtn.dataset.copyIdx, 10);
       const msg = state.aiMessages[idx];
       if (msg && msg.content) {
-        const ok = await copyToClipboard(msg.content);
-        showToast(ok ? '已复制 AI 回答' : '复制失败');
+        const cleanText = stripMarkdownToCleanText(msg.content);
+        const ok = await copyToClipboard(cleanText);
+        showToast(ok ? '已复制干净纯文本' : '复制失败');
       }
     }
   });
