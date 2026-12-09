@@ -82,9 +82,10 @@
     error: '',
     expanded: true,
     activeTab: 'subtitle', // 'subtitle' | 'ai'
-    viewMode: 'timeline', // 'timeline' | 'article'
+    viewMode: 'article', // 'article' | 'timeline' (默认优先段落模式，阅读更流畅)
     searchQuery: '',
     activeIndex: -1,
+    activeParaIndex: -1,
     userScrollingUntil: 0,
     // AI 状态
     aiMessages: [], // [{ role: 'user'|'assistant', content: string, error?: boolean }]
@@ -342,6 +343,21 @@
     return subtitles.map((s) => s.content).join('\n');
   }
 
+  function joinParagraphSentences(items) {
+    let result = '';
+    for (let i = 0; i < items.length; i++) {
+      const text = items[i].content;
+      if (!text) continue;
+      if (result) {
+        const lastChar = result[result.length - 1];
+        result += /[，。！？；：、,.!?;:]/.test(lastChar) ? text : `，${text}`;
+      } else {
+        result = text;
+      }
+    }
+    return result;
+  }
+
   function buildArticleParagraphs(subtitles) {
     if (!subtitles.length) return [];
     const paragraphs = [];
@@ -355,8 +371,10 @@
 
       if (current.length > 0 && (gap > 2.5 || charCount >= 180)) {
         paragraphs.push({
+          index: paragraphs.length,
           from: current[0].from,
-          text: current.map((x) => x.content).join('，')
+          to: current[current.length - 1].to || current[current.length - 1].from + 2,
+          text: joinParagraphSentences(current)
         });
         current = [];
         charCount = 0;
@@ -366,8 +384,10 @@
     }
     if (current.length > 0) {
       paragraphs.push({
+        index: paragraphs.length,
         from: current[0].from,
-        text: current.map((x) => x.content).join('，')
+        to: current[current.length - 1].to || current[current.length - 1].from + 2,
+        text: joinParagraphSentences(current)
       });
     }
     return paragraphs;
@@ -802,6 +822,13 @@
       .bs-para:hover {
         border-color: rgba(0, 174, 236, 0.35);
         background: #f3faff;
+      }
+      .bs-para.active {
+        background: #fff0f5;
+        border-color: rgba(251, 114, 153, 0.45);
+      }
+      .bs-para.active .bs-para-time {
+        color: #fb7299;
       }
       .bs-para-time {
         display: inline-block;
@@ -1642,7 +1669,7 @@
       elBody.innerHTML = paragraphs
         .map(
           (p) => `
-          <div class="bs-para" data-from="${p.from}" title="点击跳转到 ${formatTime(p.from)}">
+          <div class="bs-para ${p.index === state.activeParaIndex ? 'active' : ''}" data-para-index="${p.index}" data-from="${p.from}" data-to="${p.to}" title="点击跳转到 ${formatTime(p.from)}">
             <span class="bs-para-time">[${formatTime(p.from)}]</span>${highlightText(p.text, query)}
           </div>
         `
@@ -1933,12 +1960,48 @@
   }
 
   // ==================== 播放器实时同步 ====================
+  function scrollItemIntoCenter(targetEl) {
+    if (!targetEl || !settings.autoScroll || !state.expanded || Date.now() <= state.userScrollingUntil) return;
+    const bodyRect = elBody.getBoundingClientRect();
+    const itemRect = targetEl.getBoundingClientRect();
+    const offset = itemRect.top - bodyRect.top - bodyRect.height / 2 + itemRect.height / 2;
+    elBody.scrollTop += offset;
+  }
+
   function syncWithPlayer() {
-    if (!state.subtitles.length || state.viewMode !== 'timeline' || state.activeTab !== 'subtitle') return;
+    if (!state.subtitles.length || state.activeTab !== 'subtitle') return;
     const video = getVideoElement();
     if (!video) return;
 
     const currentTime = Number(video.currentTime) || 0;
+
+    if (state.viewMode === 'article') {
+      const paraEls = elBody.querySelectorAll('.bs-para');
+      if (!paraEls.length) return;
+      let foundPara = -1;
+      for (const el of paraEls) {
+        const from = parseFloat(el.dataset.from);
+        const to = parseFloat(el.dataset.to);
+        if (currentTime >= from && currentTime <= to + 0.5) {
+          foundPara = parseInt(el.dataset.paraIndex, 10);
+          break;
+        }
+      }
+      if (foundPara === state.activeParaIndex) return;
+      state.activeParaIndex = foundPara;
+
+      const prevActive = elBody.querySelector('.bs-para.active');
+      if (prevActive) prevActive.classList.remove('active');
+      if (foundPara !== -1) {
+        const nextActive = elBody.querySelector(`.bs-para[data-para-index="${foundPara}"]`);
+        if (nextActive) {
+          nextActive.classList.add('active');
+          scrollItemIntoCenter(nextActive);
+        }
+      }
+      return;
+    }
+
     let lo = 0;
     let hi = state.subtitles.length - 1;
     let found = -1;
@@ -1965,12 +2028,7 @@
       const nextActive = elBody.querySelector(`.bs-item[data-index="${found}"]`);
       if (nextActive) {
         nextActive.classList.add('active');
-        if (settings.autoScroll && state.expanded && Date.now() > state.userScrollingUntil) {
-          const bodyRect = elBody.getBoundingClientRect();
-          const itemRect = nextActive.getBoundingClientRect();
-          const offset = itemRect.top - bodyRect.top - bodyRect.height / 2 + itemRect.height / 2;
-          elBody.scrollTop += offset;
-        }
+        scrollItemIntoCenter(nextActive);
       }
     }
   }
