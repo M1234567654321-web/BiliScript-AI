@@ -426,6 +426,39 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'CLOUD_REGISTER') {
+    (async () => {
+      try {
+        const { serverUrl, email, password, code, inviteCode } = message.payload || {};
+        const biliUidHash = await getBiliUidHash();
+        const data = await cloudFetch(serverUrl, '/api/auth/register', {
+          method: 'POST',
+          body: { email, password, code, inviteCode, biliUidHash }
+        });
+        sendResponse({ ok: true, ...data });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || '注册失败' });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CLOUD_LOGIN_PASSWORD') {
+    (async () => {
+      try {
+        const { serverUrl, email, password } = message.payload || {};
+        const data = await cloudFetch(serverUrl, '/api/auth/login-password', {
+          method: 'POST',
+          body: { email, password }
+        });
+        sendResponse({ ok: true, ...data });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || '密码登录失败' });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === 'CLOUD_VERIFY_OTP') {
     (async () => {
       try {

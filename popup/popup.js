@@ -88,10 +88,36 @@ const elStatus = document.getElementById('aiStatus');
 const cloudAuthBox = document.getElementById('cloudAuthBox');
 const cloudAccountBox = document.getElementById('cloudAccountBox');
 const elCloudEmail = document.getElementById('cloudEmail');
+const elCloudPassword = document.getElementById('cloudPassword');
+const elCloudPwdField = document.getElementById('cloudPwdField');
+const elCloudOtpRow = document.getElementById('cloudOtpRow');
 const elCloudOtp = document.getElementById('cloudOtp');
+const elCloudInviteField = document.getElementById('cloudInviteField');
 const elCloudInviteInput = document.getElementById('cloudInviteInput');
 const elSendOtpBtn = document.getElementById('sendOtpBtn');
 const elVerifyOtpBtn = document.getElementById('verifyOtpBtn');
+let popupAuthMode = 'pwd'; // 'pwd' | 'otp' | 'reg'
+
+function renderPopupAuthMode(mode) {
+  popupAuthMode = mode;
+  document.querySelectorAll('[data-auth-mode]').forEach((b) =>
+    b.classList.toggle('active', b.dataset.authMode === mode)
+  );
+  const isPwd = mode === 'pwd';
+  const isOtp = mode === 'otp';
+  const isReg = mode === 'reg';
+  elSendOtpBtn.classList.toggle('hidden', isPwd);
+  elCloudPwdField.classList.toggle('hidden', isOtp);
+  elCloudPassword.placeholder = isReg ? '设置登录密码（至少 6 位）' : '输入登录密码';
+  elCloudOtpRow.classList.toggle('hidden', isPwd);
+  elCloudInviteField.classList.toggle('hidden', !isReg);
+  elVerifyOtpBtn.textContent = isReg ? '注册并领取 5 积分' : isOtp ? '验证码登录' : '密码登录';
+  setStatus('');
+}
+document.querySelectorAll('[data-auth-mode]').forEach((b) =>
+  b.addEventListener('click', () => renderPopupAuthMode(b.dataset.authMode))
+);
+renderPopupAuthMode('pwd');
 const elCloudUserEmail = document.getElementById('cloudUserEmail');
 const elCloudCredits = document.getElementById('cloudCredits');
 const elCloudMyInvite = document.getElementById('cloudMyInvite');
@@ -223,20 +249,49 @@ elSendOtpBtn.addEventListener('click', async () => {
 
 elVerifyOtpBtn.addEventListener('click', async () => {
   const email = elCloudEmail.value.trim();
+  const password = elCloudPassword.value;
   const code = elCloudOtp.value.trim();
   const inviteCode = elCloudInviteInput.value.trim().toUpperCase();
-  if (!email || !code) {
-    setStatus('请填写邮箱和 6 位验证码', 'err');
+  const serverUrl = elCloudServerUrl.value.trim() || DEFAULT_AI_CONFIG.cloudServerUrl;
+
+  if (!email) {
+    setStatus('请输入邮箱地址', 'err');
     return;
   }
-  const serverUrl = elCloudServerUrl.value.trim() || DEFAULT_AI_CONFIG.cloudServerUrl;
+  if (popupAuthMode === 'pwd' && !password) {
+    setStatus('请输入登录密码', 'err');
+    return;
+  }
+  if (popupAuthMode === 'otp' && !code) {
+    setStatus('请输入 6 位邮箱验证码', 'err');
+    return;
+  }
+  if (popupAuthMode === 'reg' && (password.length < 6 || !code)) {
+    setStatus('注册请设置至少 6 位密码并填写 6 位验证码', 'err');
+    return;
+  }
+
   elVerifyOtpBtn.disabled = true;
-  setStatus('正在验证登录...');
+  setStatus(popupAuthMode === 'reg' ? '正在注册...' : '正在登录...');
   try {
-    const res = await chrome.runtime.sendMessage({
-      type: 'CLOUD_VERIFY_OTP',
-      payload: { serverUrl, email, code, inviteCode }
-    });
+    let res;
+    if (popupAuthMode === 'pwd') {
+      res = await chrome.runtime.sendMessage({
+        type: 'CLOUD_LOGIN_PASSWORD',
+        payload: { serverUrl, email, password }
+      });
+    } else if (popupAuthMode === 'otp') {
+      res = await chrome.runtime.sendMessage({
+        type: 'CLOUD_VERIFY_OTP',
+        payload: { serverUrl, email, code }
+      });
+    } else {
+      res = await chrome.runtime.sendMessage({
+        type: 'CLOUD_REGISTER',
+        payload: { serverUrl, email, password, code, inviteCode }
+      });
+    }
+
     if (res && res.ok && res.token && res.user) {
       saveConfig({
         mode: 'cloud',

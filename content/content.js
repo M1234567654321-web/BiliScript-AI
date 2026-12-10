@@ -1483,24 +1483,29 @@
           <!-- 视图 1：会员激活码 -->
           <div id="bsViewCloud" style="display:flex;flex-direction:column;gap:7px;">
             <div id="bsCloudAuthBox" style="display:flex;flex-direction:column;gap:7px;">
+              <div class="bs-mode-tabs">
+                <button class="bs-mode-tab active" data-bs-auth="pwd" type="button">密码登录</button>
+                <button class="bs-mode-tab" data-bs-auth="otp" type="button">验证码登录</button>
+                <button class="bs-mode-tab" data-bs-auth="reg" type="button">首次注册</button>
+              </div>
               <div class="bs-field">
-                <label>邮箱免密登录（新用户送 5 积分）</label>
                 <div class="bs-inline-row">
                   <input class="bs-input" id="bsCloudEmail" type="email" placeholder="输入邮箱地址" />
-                  <button class="bs-btn" id="bsCloudSendOtp" type="button">发验证码</button>
+                  <button class="bs-btn bs-hidden" id="bsCloudSendOtp" type="button">发验证码</button>
                 </div>
               </div>
-              <div class="bs-field-row">
+              <div class="bs-field" id="bsCloudPwdField">
+                <input class="bs-input" id="bsCloudPassword" type="password" placeholder="输入登录密码（至少 6 位）" />
+              </div>
+              <div class="bs-field-row bs-hidden" id="bsCloudOtpRow">
                 <div class="bs-field">
-                  <label>6 位验证码</label>
-                  <input class="bs-input" id="bsCloudOtp" type="text" maxlength="6" placeholder="000000" />
+                  <input class="bs-input" id="bsCloudOtp" type="text" maxlength="6" placeholder="6 位验证码" />
                 </div>
-                <div class="bs-field">
-                  <label>好友邀请码（选填）</label>
-                  <input class="bs-input" id="bsCloudInvite" type="text" placeholder="首单双方各+5" />
+                <div class="bs-field bs-hidden" id="bsCloudInviteField">
+                  <input class="bs-input" id="bsCloudInvite" type="text" placeholder="邀请码（选填，各+5）" />
                 </div>
               </div>
-              <button class="bs-btn primary" id="bsCloudLogin" type="button">登录 / 注册</button>
+              <button class="bs-btn primary" id="bsCloudLogin" type="button">密码登录</button>
             </div>
 
             <div id="bsCloudAccountBox" class="bs-hidden" style="display:flex;flex-direction:column;gap:7px;">
@@ -1629,10 +1634,15 @@
   const elCloudAuthBox = shadow.getElementById('bsCloudAuthBox');
   const elCloudAccountBox = shadow.getElementById('bsCloudAccountBox');
   const elCloudEmail = shadow.getElementById('bsCloudEmail');
+  const elCloudPwdField = shadow.getElementById('bsCloudPwdField');
+  const elCloudPassword = shadow.getElementById('bsCloudPassword');
+  const elCloudOtpRow = shadow.getElementById('bsCloudOtpRow');
   const elCloudOtp = shadow.getElementById('bsCloudOtp');
+  const elCloudInviteField = shadow.getElementById('bsCloudInviteField');
   const elCloudInvite = shadow.getElementById('bsCloudInvite');
   const elCloudSendOtp = shadow.getElementById('bsCloudSendOtp');
   const elCloudLogin = shadow.getElementById('bsCloudLogin');
+  let bsAuthMode = 'pwd'; // 'pwd' | 'otp' | 'reg'
   const elCloudUserEmail = shadow.getElementById('bsCloudUserEmail');
   const elCloudCredits = shadow.getElementById('bsCloudCredits');
   const elCloudMyInvite = shadow.getElementById('bsCloudMyInvite');
@@ -2445,23 +2455,74 @@
     }
   });
 
+  function renderBsAuthMode(mode) {
+    bsAuthMode = mode;
+    shadow.querySelectorAll('[data-bs-auth]').forEach((b) =>
+      b.classList.toggle('active', b.dataset.bsAuth === mode)
+    );
+    const isPwd = mode === 'pwd';
+    const isOtp = mode === 'otp';
+    const isReg = mode === 'reg';
+    elCloudSendOtp.classList.toggle('bs-hidden', isPwd);
+    elCloudPwdField.classList.toggle('bs-hidden', isOtp);
+    elCloudPassword.placeholder = isReg ? '设置登录密码（至少 6 位）' : '输入登录密码';
+    elCloudOtpRow.classList.toggle('bs-hidden', isPwd);
+    elCloudInviteField.classList.toggle('bs-hidden', !isReg);
+    elCloudLogin.textContent = isReg ? '注册并领取 5 积分' : isOtp ? '验证码登录' : '密码登录';
+    elCfgStatus.textContent = '';
+    elCfgStatus.className = 'bs-config-status';
+  }
+  shadow.querySelectorAll('[data-bs-auth]').forEach((b) =>
+    b.addEventListener('click', () => renderBsAuthMode(b.dataset.bsAuth))
+  );
+  renderBsAuthMode('pwd');
+
   elCloudLogin.addEventListener('click', async () => {
     const email = elCloudEmail.value.trim();
+    const password = elCloudPassword.value;
     const code = elCloudOtp.value.trim();
     const inviteCode = elCloudInvite.value.trim().toUpperCase();
-    if (!email || !code) {
-      elCfgStatus.textContent = '请填写邮箱和 6 位验证码';
+    if (!email) {
+      elCfgStatus.textContent = '请输入邮箱地址';
+      elCfgStatus.className = 'bs-config-status err';
+      return;
+    }
+    if (bsAuthMode === 'pwd' && !password) {
+      elCfgStatus.textContent = '请输入登录密码';
+      elCfgStatus.className = 'bs-config-status err';
+      return;
+    }
+    if (bsAuthMode === 'otp' && !code) {
+      elCfgStatus.textContent = '请输入 6 位邮箱验证码';
+      elCfgStatus.className = 'bs-config-status err';
+      return;
+    }
+    if (bsAuthMode === 'reg' && (password.length < 6 || !code)) {
+      elCfgStatus.textContent = '注册请设置至少 6 位密码并填写 6 位验证码';
       elCfgStatus.className = 'bs-config-status err';
       return;
     }
     elCloudLogin.disabled = true;
-    elCfgStatus.textContent = '正在登录...';
+    elCfgStatus.textContent = bsAuthMode === 'reg' ? '正在注册...' : '正在登录...';
     elCfgStatus.className = 'bs-config-status';
     try {
-      const res = await chrome.runtime.sendMessage({
-        type: 'CLOUD_VERIFY_OTP',
-        payload: { serverUrl: aiConfig.cloudServerUrl, email, code, inviteCode }
-      });
+      let res;
+      if (bsAuthMode === 'pwd') {
+        res = await chrome.runtime.sendMessage({
+          type: 'CLOUD_LOGIN_PASSWORD',
+          payload: { serverUrl: aiConfig.cloudServerUrl, email, password }
+        });
+      } else if (bsAuthMode === 'otp') {
+        res = await chrome.runtime.sendMessage({
+          type: 'CLOUD_VERIFY_OTP',
+          payload: { serverUrl: aiConfig.cloudServerUrl, email, code }
+        });
+      } else {
+        res = await chrome.runtime.sendMessage({
+          type: 'CLOUD_REGISTER',
+          payload: { serverUrl: aiConfig.cloudServerUrl, email, password, code, inviteCode }
+        });
+      }
       if (res && res.ok && res.token && res.user) {
         saveAiConfigPatch(
           {
