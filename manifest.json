@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "BiliScript AI - B站口播字幕与AI总结",
+  "name": "哔搭子 - B站口播字幕翻译与AI问答",
   "version": "2.0.0",
-  "description": "打开哔哩哔哩视频时自动提取口播字幕，支持免配置会员积分与自带 API Key 双模式，内置多格式 AI 总结、口播问答与导出 TXT/SRT。",
+  "description": "打开哔哩哔哩视频自动提取口播字幕，支持内置多语言双语翻译、时间轴同步跳转、TXT/SRT导出与双模式AI问答总结。",
   "permissions": [
     "storage"
   ],
@@ -20,7 +20,7 @@
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "BiliScript AI",
+    "default_title": "哔搭子",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

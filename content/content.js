@@ -1366,10 +1366,6 @@
         text-align: center;
         background: radial-gradient(circle at 50% 28%, rgba(236, 246, 255, 0.65) 0%, rgba(255, 255, 255, 0) 70%);
       }
-      .bs-ai-star {
-        margin-bottom: 12px;
-        filter: drop-shadow(0 4px 10px rgba(251, 114, 153, 0.25));
-      }
       .bs-ai-welcome-title {
         font-size: 16px;
         font-weight: 700;
@@ -1581,7 +1577,7 @@
               <path d="M6 12h4"/><path d="M14 12h4"/><path d="M6 16h8"/>
             </svg>
           </div>
-          <span class="bs-title">BiliScript AI</span>
+          <span class="bs-title">哔搭子</span>
         </div>
         <div class="bs-header-actions">
           <select class="bs-select bs-hidden" id="bsTrackSelect" title="切换字幕轨道"></select>
@@ -2124,16 +2120,6 @@
       const configured = isAiConfigured();
       elAiChat.innerHTML = `
         <div class="bs-ai-welcome">
-          <svg class="bs-ai-star" width="32" height="32" viewBox="0 0 32 32" fill="none">
-            <defs>
-              <linearGradient id="bsStarGrad" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#8b5cf6"/>
-                <stop offset="55%" stop-color="#ec4899"/>
-                <stop offset="100%" stop-color="#fb7185"/>
-              </linearGradient>
-            </defs>
-            <path d="M16 2C17.6 10.2 21.8 14.4 30 16C21.8 17.6 17.6 21.8 16 30C14.4 21.8 10.2 17.6 2 16C10.2 14.4 14.4 10.2 16 2Z" fill="url(#bsStarGrad)"/>
-          </svg>
           <div class="bs-ai-welcome-title">围绕这期视频，问点什么</div>
           <div class="bs-prompt-pills">
             <button class="bs-prompt-pill" data-quick-prompt="summarize" type="button">一键总结这期视频的核心内容</button>
