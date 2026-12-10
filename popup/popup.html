@@ -181,6 +181,100 @@
     }
     .status.ok { color: #16a34a; }
     .status.err { color: #dc2626; }
+    .mode-tabs {
+      display: flex;
+      background: #f3f4f6;
+      border-radius: 8px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .mode-tab {
+      flex: 1;
+      height: 27px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: #61666d;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .mode-tab.active {
+      background: #fff;
+      color: #fb7299;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    .hidden { display: none !important; }
+    .cloud-card {
+      background: #fff8fa;
+      border: 1px solid rgba(251, 114, 153, 0.22);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .cloud-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .cloud-email {
+      font-size: 12px;
+      font-weight: 600;
+      color: #18191c;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cloud-credits {
+      font-size: 12px;
+      font-weight: 700;
+      color: #fb7299;
+      flex-shrink: 0;
+    }
+    .cloud-invite-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #61666d;
+      gap: 6px;
+    }
+    .mini-btn {
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      background: #fff;
+      color: #61666d;
+      border-radius: 5px;
+      padding: 2px 7px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .mini-btn:hover { border-color: #fb7299; color: #fb7299; }
+    .inline-row {
+      display: flex;
+      gap: 6px;
+    }
+    .inline-row .input { flex: 1; }
+    .inline-row .btn { flex: 0 0 auto; padding: 0 10px; }
+    .hint-note {
+      font-size: 10.5px;
+      color: #8c9199;
+      line-height: 1.45;
+    }
+    .hint-note a { color: #00aeec; text-decoration: none; }
+    .hint-note a:hover { text-decoration: underline; }
+    details.adv-box {
+      font-size: 11px;
+      color: #757a82;
+    }
+    details.adv-box summary {
+      cursor: pointer;
+      user-select: none;
+    }
+    details.adv-box .field { margin-top: 6px; }
   </style>
 </head>
 <body>
@@ -234,51 +328,121 @@
   </div>
 
   <div class="section">
-    <div class="section-title">AI API 配置（本地保存，仅发往你填写的接口）</div>
+    <div class="section-title">AI 服务配置</div>
 
-    <div class="field-row">
-      <div class="field">
-        <label>服务商预设</label>
-        <select class="input" id="aiPreset">
-          <option value="deepseek">DeepSeek</option>
-          <option value="openai">OpenAI</option>
-          <option value="gemini">Google Gemini</option>
-          <option value="anthropic">Anthropic Claude</option>
-          <option value="kimi">月之暗面 Kimi</option>
-          <option value="siliconflow">硅基流动</option>
-          <option value="ollama">本地 Ollama</option>
-          <option value="custom">自定义兼容接口</option>
-        </select>
+    <div class="mode-tabs">
+      <button class="mode-tab active" id="tabCloud" type="button">会员激活码（免配置）</button>
+      <button class="mode-tab" id="tabByok" type="button">自带 API Key（免费）</button>
+    </div>
+
+    <!-- 视图 1：会员激活码（免配置模式） -->
+    <div id="viewCloud" style="display:flex;flex-direction:column;gap:9px;">
+      <!-- 未登录态 -->
+      <div id="cloudAuthBox" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="field">
+          <label>邮箱登录（新用户免费送 5 积分）</label>
+          <div class="inline-row">
+            <input class="input" id="cloudEmail" type="email" placeholder="输入邮箱地址" />
+            <button class="btn" id="sendOtpBtn" type="button">发验证码</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>6 位验证码</label>
+            <input class="input" id="cloudOtp" type="text" maxlength="6" placeholder="000000" />
+          </div>
+          <div class="field">
+            <label>好友邀请码（选填）</label>
+            <input class="input" id="cloudInviteInput" type="text" placeholder="首单双方各+5" />
+          </div>
+        </div>
+        <button class="btn primary" id="verifyOtpBtn" type="button">登录 / 注册</button>
       </div>
-      <div class="field">
-        <label>API 格式</label>
-        <select class="input" id="aiFormat">
-          <option value="openai">OpenAI 兼容</option>
-          <option value="anthropic">Anthropic Claude</option>
-          <option value="gemini">Google Gemini</option>
-          <option value="ollama">Ollama 原生</option>
-        </select>
+
+      <!-- 已登录态 -->
+      <div id="cloudAccountBox" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="cloud-card">
+          <div class="cloud-top">
+            <span class="cloud-email" id="cloudUserEmail">-</span>
+            <span class="cloud-credits">余额 <span id="cloudCredits">0</span> 积分</span>
+          </div>
+          <div class="cloud-invite-row">
+            <span>我的邀请码：<strong id="cloudMyInvite">-</strong></span>
+            <div style="display:flex;gap:4px;">
+              <button class="mini-btn" id="copyInviteBtn" type="button">复制</button>
+              <button class="mini-btn" id="openConsoleBtn" type="button">控制台</button>
+              <button class="mini-btn" id="cloudLogoutBtn" type="button">退出</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>激活码 / 卡密充值（一次性绑号防转卖）</label>
+          <div class="inline-row">
+            <input class="input" id="redeemCodeInput" type="text" placeholder="如 BILI100-XXXX-XXXX" />
+            <button class="btn primary" id="redeemBtn" type="button">兑换</button>
+          </div>
+        </div>
+      </div>
+
+      <details class="adv-box">
+        <summary>高级：云端服务地址（本地测试 / 自建部署）</summary>
+        <div class="field">
+          <input class="input" id="cloudServerUrl" type="text" placeholder="https://bilibiliscript.top" />
+        </div>
+      </details>
+
+      <div class="hint-note">
+        本插件在 Edge 商店 / GitHub 免费开源，仅官方渠道提供免配置 AI 积分，谨防第三方倒卖。
       </div>
     </div>
 
-    <div class="field">
-      <label>Base URL（接口地址）</label>
-      <input class="input" id="aiBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" />
-    </div>
+    <!-- 视图 2：自带 API Key（免费开源模式） -->
+    <div id="viewByok" class="hidden" style="display:flex;flex-direction:column;gap:9px;">
+      <div class="field-row">
+        <div class="field">
+          <label>服务商预设</label>
+          <select class="input" id="aiPreset">
+            <option value="deepseek">DeepSeek</option>
+            <option value="openai">OpenAI</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="kimi">月之暗面 Kimi</option>
+            <option value="siliconflow">硅基流动</option>
+            <option value="ollama">本地 Ollama</option>
+            <option value="custom">自定义兼容接口</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>API 格式</label>
+          <select class="input" id="aiFormat">
+            <option value="openai">OpenAI 兼容</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="ollama">Ollama 原生</option>
+          </select>
+        </div>
+      </div>
 
-    <div class="field">
-      <label>模型名称（Model）</label>
-      <input class="input" id="aiModel" type="text" placeholder="deepseek-chat" />
-    </div>
+      <div class="field">
+        <label>Base URL（接口地址）</label>
+        <input class="input" id="aiBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" />
+      </div>
 
-    <div class="field">
-      <label>API Key（本地 Ollama 可留空）</label>
-      <input class="input" id="aiApiKey" type="password" placeholder="sk-..." />
-    </div>
+      <div class="field">
+        <label>模型名称（Model）</label>
+        <input class="input" id="aiModel" type="text" placeholder="deepseek-chat" />
+      </div>
 
-    <div class="actions">
-      <button class="btn primary" id="saveAiBtn">保存配置</button>
-      <button class="btn" id="testAiBtn">测试连接</button>
+      <div class="field">
+        <label>API Key（本地 Ollama 可留空）</label>
+        <input class="input" id="aiApiKey" type="password" placeholder="sk-..." />
+      </div>
+
+      <div class="actions">
+        <button class="btn primary" id="saveAiBtn" type="button">保存配置</button>
+        <button class="btn" id="testAiBtn" type="button">测试连接</button>
+      </div>
     </div>
 
     <div class="status" id="aiStatus"></div>

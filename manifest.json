@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "BiliScript AI - B站口播字幕与AI总结",
-  "version": "1.1.0",
-  "description": "打开哔哩哔哩视频时自动提取口播字幕，内置多格式 AI 总结与口播内容问答，支持搜索、点击跳转、跟随播放与导出 TXT/SRT。",
+  "version": "2.0.0",
+  "description": "打开哔哩哔哩视频时自动提取口播字幕，支持免配置会员积分与自带 API Key 双模式，内置多格式 AI 总结、口播问答与导出 TXT/SRT。",
   "permissions": [
     "storage"
   ],

@@ -61,6 +61,12 @@
   };
 
   const DEFAULT_AI_CONFIG = {
+    mode: 'cloud', // 'cloud' | 'byok'
+    cloudServerUrl: 'https://bilibiliscript.top',
+    cloudToken: '',
+    cloudEmail: '',
+    cloudCredits: 0,
+    cloudInviteCode: '',
     preset: 'deepseek',
     format: 'openai',
     baseUrl: 'https://api.deepseek.com/v1',
@@ -433,6 +439,9 @@
   }
 
   function isAiConfigured() {
+    if ((aiConfig.mode || 'cloud') === 'cloud') {
+      return Boolean(aiConfig.cloudToken && aiConfig.cloudToken.trim());
+    }
     if (!aiConfig.model || !aiConfig.model.trim()) return false;
     if (aiConfig.format === 'ollama') return true;
     return Boolean(aiConfig.apiKey && aiConfig.apiKey.trim());
@@ -1004,6 +1013,66 @@
         align-items: center;
         justify-content: space-between;
       }
+      .bs-mode-tabs {
+        display: flex;
+        background: #e9ecf0;
+        border-radius: 7px;
+        padding: 2px;
+        gap: 2px;
+      }
+      .bs-mode-tab {
+        flex: 1;
+        height: 26px;
+        border: none;
+        border-radius: 5px;
+        background: transparent;
+        color: #61666d;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s;
+      }
+      .bs-mode-tab.active {
+        background: #fff;
+        color: #fb7299;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+      }
+      .bs-cloud-card {
+        background: #fff;
+        border: 1px solid rgba(251, 114, 153, 0.25);
+        border-radius: 7px;
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .bs-cloud-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 12px;
+      }
+      .bs-cloud-credits {
+        color: #fb7299;
+        font-weight: 700;
+      }
+      .bs-inline-row {
+        display: flex;
+        gap: 6px;
+      }
+      .bs-inline-row .bs-input {
+        flex: 1;
+      }
+      .bs-inline-row .bs-btn {
+        flex: 0 0 auto;
+        padding: 0 10px;
+      }
+      .bs-hint-note {
+        font-size: 10.5px;
+        color: #8c9199;
+        line-height: 1.4;
+      }
       .bs-field {
         display: flex;
         flex-direction: column;
@@ -1400,54 +1469,113 @@
           </button>
         </div>
 
-        <!-- 内嵌 API 配置面板 -->
+        <!-- 内嵌双模式配置面板 -->
         <div class="bs-ai-config bs-hidden" id="bsAiConfigBox">
           <div class="bs-ai-config-title">
-            <span>配置 AI API（支持多种接口格式）</span>
+            <span>AI 服务配置</span>
             <button class="bs-mini-link" id="bsAiConfigClose">收起</button>
           </div>
-          <div class="bs-field-row">
-            <div class="bs-field">
-              <label>服务商预设</label>
-              <select class="bs-input" id="bsCfgPreset">
-                <option value="deepseek">DeepSeek</option>
-                <option value="openai">OpenAI</option>
-                <option value="gemini">Google Gemini</option>
-                <option value="anthropic">Anthropic Claude</option>
-                <option value="kimi">月之暗面 Kimi</option>
-                <option value="siliconflow">硅基流动</option>
-                <option value="ollama">本地 Ollama</option>
-                <option value="custom">自定义兼容接口</option>
-              </select>
+          <div class="bs-mode-tabs">
+            <button class="bs-mode-tab active" id="bsTabCloud" type="button">会员激活码（免配置）</button>
+            <button class="bs-mode-tab" id="bsTabByok" type="button">自带 API Key（免费）</button>
+          </div>
+
+          <!-- 视图 1：会员激活码 -->
+          <div id="bsViewCloud" style="display:flex;flex-direction:column;gap:7px;">
+            <div id="bsCloudAuthBox" style="display:flex;flex-direction:column;gap:7px;">
+              <div class="bs-field">
+                <label>邮箱免密登录（新用户送 5 积分）</label>
+                <div class="bs-inline-row">
+                  <input class="bs-input" id="bsCloudEmail" type="email" placeholder="输入邮箱地址" />
+                  <button class="bs-btn" id="bsCloudSendOtp" type="button">发验证码</button>
+                </div>
+              </div>
+              <div class="bs-field-row">
+                <div class="bs-field">
+                  <label>6 位验证码</label>
+                  <input class="bs-input" id="bsCloudOtp" type="text" maxlength="6" placeholder="000000" />
+                </div>
+                <div class="bs-field">
+                  <label>好友邀请码（选填）</label>
+                  <input class="bs-input" id="bsCloudInvite" type="text" placeholder="首单双方各+5" />
+                </div>
+              </div>
+              <button class="bs-btn primary" id="bsCloudLogin" type="button">登录 / 注册</button>
+            </div>
+
+            <div id="bsCloudAccountBox" class="bs-hidden" style="display:flex;flex-direction:column;gap:7px;">
+              <div class="bs-cloud-card">
+                <div class="bs-cloud-top">
+                  <strong id="bsCloudUserEmail">-</strong>
+                  <span class="bs-cloud-credits">余额 <span id="bsCloudCredits">0</span> 积分</span>
+                </div>
+                <div class="bs-cloud-top" style="font-size:11px;color:#61666d;">
+                  <span>邀请码：<strong id="bsCloudMyInvite">-</strong></span>
+                  <div style="display:flex;gap:6px;">
+                    <button class="bs-mini-link" id="bsCloudCopyInvite" type="button">复制</button>
+                    <button class="bs-mini-link" id="bsCloudConsole" type="button">控制台</button>
+                    <button class="bs-mini-link" id="bsCloudLogout" type="button">退出</button>
+                  </div>
+                </div>
+              </div>
+              <div class="bs-field">
+                <label>输入积分激活码 / 卡密充值</label>
+                <div class="bs-inline-row">
+                  <input class="bs-input" id="bsCloudRedeemInput" type="text" placeholder="如 BILI100-XXXX-XXXX" />
+                  <button class="bs-btn primary" id="bsCloudRedeemBtn" type="button">兑换</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="bs-hint-note">本插件免费开源，仅官方渠道提供免配置积分，谨防第三方倒卖。</div>
+          </div>
+
+          <!-- 视图 2：自带 API Key -->
+          <div id="bsViewByok" class="bs-hidden" style="display:flex;flex-direction:column;gap:7px;">
+            <div class="bs-field-row">
+              <div class="bs-field">
+                <label>服务商预设</label>
+                <select class="bs-input" id="bsCfgPreset">
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="anthropic">Anthropic Claude</option>
+                  <option value="kimi">月之暗面 Kimi</option>
+                  <option value="siliconflow">硅基流动</option>
+                  <option value="ollama">本地 Ollama</option>
+                  <option value="custom">自定义兼容接口</option>
+                </select>
+              </div>
+              <div class="bs-field">
+                <label>API 格式</label>
+                <select class="bs-input" id="bsCfgFormat">
+                  <option value="openai">OpenAI 兼容</option>
+                  <option value="anthropic">Anthropic Claude</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="ollama">Ollama 原生</option>
+                </select>
+              </div>
             </div>
             <div class="bs-field">
-              <label>API 格式</label>
-              <select class="bs-input" id="bsCfgFormat">
-                <option value="openai">OpenAI 兼容</option>
-                <option value="anthropic">Anthropic Claude</option>
-                <option value="gemini">Google Gemini</option>
-                <option value="ollama">Ollama 原生</option>
-              </select>
+              <label>Base URL（接口地址）</label>
+              <input class="bs-input" id="bsCfgBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" />
+            </div>
+            <div class="bs-field-row">
+              <div class="bs-field">
+                <label>模型名称（Model）</label>
+                <input class="bs-input" id="bsCfgModel" type="text" placeholder="deepseek-chat" />
+              </div>
+              <div class="bs-field">
+                <label>API Key（Ollama可留空）</label>
+                <input class="bs-input" id="bsCfgKey" type="password" placeholder="sk-..." />
+              </div>
+            </div>
+            <div class="bs-config-actions">
+              <button class="bs-btn primary" id="bsCfgSave" type="button">保存配置</button>
+              <button class="bs-btn" id="bsCfgTest" type="button">测试连接</button>
             </div>
           </div>
-          <div class="bs-field">
-            <label>Base URL（接口地址）</label>
-            <input class="bs-input" id="bsCfgBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" />
-          </div>
-          <div class="bs-field-row">
-            <div class="bs-field">
-              <label>模型名称（Model）</label>
-              <input class="bs-input" id="bsCfgModel" type="text" placeholder="deepseek-chat" />
-            </div>
-            <div class="bs-field">
-              <label>API Key（Ollama可留空）</label>
-              <input class="bs-input" id="bsCfgKey" type="password" placeholder="sk-..." />
-            </div>
-          </div>
-          <div class="bs-config-actions">
-            <button class="bs-btn primary" id="bsCfgSave">保存配置</button>
-            <button class="bs-btn" id="bsCfgTest">测试连接</button>
-          </div>
+
           <div class="bs-config-status" id="bsCfgStatus"></div>
         </div>
 
@@ -1494,6 +1622,25 @@
   const elAiConfigToggle = shadow.getElementById('bsAiConfigToggle');
   const elAiConfigBox = shadow.getElementById('bsAiConfigBox');
   const elAiConfigClose = shadow.getElementById('bsAiConfigClose');
+  const elTabCloud = shadow.getElementById('bsTabCloud');
+  const elTabByok = shadow.getElementById('bsTabByok');
+  const elViewCloud = shadow.getElementById('bsViewCloud');
+  const elViewByok = shadow.getElementById('bsViewByok');
+  const elCloudAuthBox = shadow.getElementById('bsCloudAuthBox');
+  const elCloudAccountBox = shadow.getElementById('bsCloudAccountBox');
+  const elCloudEmail = shadow.getElementById('bsCloudEmail');
+  const elCloudOtp = shadow.getElementById('bsCloudOtp');
+  const elCloudInvite = shadow.getElementById('bsCloudInvite');
+  const elCloudSendOtp = shadow.getElementById('bsCloudSendOtp');
+  const elCloudLogin = shadow.getElementById('bsCloudLogin');
+  const elCloudUserEmail = shadow.getElementById('bsCloudUserEmail');
+  const elCloudCredits = shadow.getElementById('bsCloudCredits');
+  const elCloudMyInvite = shadow.getElementById('bsCloudMyInvite');
+  const elCloudCopyInvite = shadow.getElementById('bsCloudCopyInvite');
+  const elCloudConsole = shadow.getElementById('bsCloudConsole');
+  const elCloudLogout = shadow.getElementById('bsCloudLogout');
+  const elCloudRedeemInput = shadow.getElementById('bsCloudRedeemInput');
+  const elCloudRedeemBtn = shadow.getElementById('bsCloudRedeemBtn');
   const elCfgPreset = shadow.getElementById('bsCfgPreset');
   const elCfgFormat = shadow.getElementById('bsCfgFormat');
   const elCfgBaseUrl = shadow.getElementById('bsCfgBaseUrl');
@@ -1692,6 +1839,21 @@
   function renderAiConfigBox() {
     elAiConfigBox.classList.toggle('bs-hidden', !state.aiShowConfig);
     if (state.aiShowConfig) {
+      const isCloud = (aiConfig.mode || 'cloud') === 'cloud';
+      elTabCloud.classList.toggle('active', isCloud);
+      elTabByok.classList.toggle('active', !isCloud);
+      elViewCloud.classList.toggle('bs-hidden', !isCloud);
+      elViewByok.classList.toggle('bs-hidden', isCloud);
+
+      const loggedIn = Boolean(aiConfig.cloudToken);
+      elCloudAuthBox.classList.toggle('bs-hidden', loggedIn);
+      elCloudAccountBox.classList.toggle('bs-hidden', !loggedIn);
+      if (loggedIn) {
+        elCloudUserEmail.textContent = aiConfig.cloudEmail || '已登录用户';
+        elCloudCredits.textContent = String(aiConfig.cloudCredits ?? 0);
+        elCloudMyInvite.textContent = aiConfig.cloudInviteCode || '-';
+      }
+
       elCfgPreset.value = aiConfig.preset || 'custom';
       elCfgFormat.value = aiConfig.format || 'openai';
       elCfgBaseUrl.value = aiConfig.baseUrl || '';
@@ -1715,16 +1877,19 @@
 
     if (!state.aiMessages.length) {
       const configured = isAiConfigured();
+      const isCloud = (aiConfig.mode || 'cloud') === 'cloud';
       elAiChat.innerHTML = `
         <div class="bs-state">
-          <div class="bs-state-title">${configured ? '已就绪，随时提问或一键总结' : '请先配置你的 AI API'}</div>
+          <div class="bs-state-title">${configured ? '已就绪，随时提问或一键总结' : '请选择 AI 使用方式'}</div>
           <div class="bs-state-desc">
             ${
               configured
-                ? `当前模型：<strong>${escapeHtml(aiConfig.model)}</strong>（${escapeHtml(
-                    aiConfig.format.toUpperCase()
-                  )} 格式）<br/>点击上方「一键总结」或直接在下方针对本视频口播内容提问，AI 回复中的时间戳可一键跳转视频。`
-                : '支持 OpenAI 兼容（DeepSeek / Kimi / 硅基流动 / 中转站）、Anthropic Claude、Google Gemini 与本地 Ollama。'
+                ? isCloud
+                  ? `会员免配置模式 · 剩余 <strong>${escapeHtml(String(aiConfig.cloudCredits ?? 0))} 积分</strong><br/>点击上方「一键总结」或直接在下方提问，AI 回复中的时间戳可一键跳转视频。`
+                  : `当前模型：<strong>${escapeHtml(aiConfig.model)}</strong>（${escapeHtml(
+                      aiConfig.format.toUpperCase()
+                    )} 格式）<br/>点击上方「一键总结」或直接在下方针对本视频口播内容提问，AI 回复中的时间戳可一键跳转视频。`
+                : '点右上角配置：支持「会员激活码（免配置，新人送 5 积分）」或「自带 API Key（免费开源）」两种模式。'
             }
           </div>
         </div>
@@ -1813,7 +1978,16 @@
     updateTabs();
 
     const assistantIdx = state.aiMessages.length - 1;
-    const port = chrome.runtime.connect({ name: 'ai-stream' });
+    let port;
+    try {
+      port = chrome.runtime.connect({ name: 'ai-stream' });
+    } catch (err) {
+      state.aiGenerating = false;
+      state.aiMessages[assistantIdx].error = true;
+      state.aiMessages[assistantIdx].content = '插件刚刚更新，请先按 Cmd+R 刷新当前 B 站视频页后再试。';
+      renderAiChat(true);
+      return;
+    }
     activeAiPort = port;
 
     port.onMessage.addListener((msg) => {
@@ -1821,6 +1995,14 @@
       if (msg.type === 'CHUNK') {
         state.aiMessages[assistantIdx].content += msg.chunk || '';
         renderAiChat(true);
+      } else if (msg.type === 'META' && msg.meta) {
+        if (typeof msg.meta.credits === 'number') {
+          aiConfig = { ...aiConfig, cloudCredits: msg.meta.credits };
+          chrome.storage.local.set({ aiConfig });
+          if (msg.meta.inviteRewarded) {
+            showToast('首次总结完成！你和邀请人各获赠 +5 积分');
+          }
+        }
       } else if (msg.type === 'DONE') {
         state.aiGenerating = false;
         activeAiPort = null;
@@ -1850,6 +2032,10 @@
       if (port === activeAiPort && state.aiGenerating) {
         state.aiGenerating = false;
         activeAiPort = null;
+        if (!state.aiMessages[assistantIdx].content.trim()) {
+          state.aiMessages[assistantIdx].error = true;
+          state.aiMessages[assistantIdx].content = '与后台服务断开连接，请刷新当前 B 站页面后重试。';
+        }
         renderAiChat(false);
       }
     });
@@ -1859,7 +2045,12 @@
       payload: {
         config: aiConfig,
         systemPrompt: buildAiSystemPrompt(),
-        messages: historyToSend
+        messages: historyToSend,
+        meta: {
+          videoBvid: state.videoInfo?.bvid || '',
+          videoDuration: state.videoInfo?.duration || 0,
+          action: state.aiMessages.length <= 2 ? 'summary' : 'qa'
+        }
       }
     });
   }
@@ -2198,6 +2389,171 @@
     renderAiConfigBox();
   });
 
+  function saveAiConfigPatch(patch, cb) {
+    aiConfig = { ...aiConfig, ...patch };
+    chrome.storage.local.set({ aiConfig }, () => {
+      if (cb) cb();
+    });
+  }
+
+  elTabCloud.addEventListener('click', () => {
+    elCfgStatus.textContent = '';
+    elCfgStatus.className = 'bs-config-status';
+    saveAiConfigPatch({ mode: 'cloud' }, () => {
+      renderAiConfigBox();
+      renderAiChat();
+    });
+  });
+
+  elTabByok.addEventListener('click', () => {
+    elCfgStatus.textContent = '';
+    elCfgStatus.className = 'bs-config-status';
+    saveAiConfigPatch({ mode: 'byok' }, () => {
+      renderAiConfigBox();
+      renderAiChat();
+    });
+  });
+
+  elCloudSendOtp.addEventListener('click', async () => {
+    const email = elCloudEmail.value.trim();
+    if (!email || !email.includes('@')) {
+      elCfgStatus.textContent = '请输入正确的邮箱地址';
+      elCfgStatus.className = 'bs-config-status err';
+      return;
+    }
+    elCloudSendOtp.disabled = true;
+    elCfgStatus.textContent = '正在发送验证码...';
+    elCfgStatus.className = 'bs-config-status';
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'CLOUD_SEND_OTP',
+        payload: { serverUrl: aiConfig.cloudServerUrl, email }
+      });
+      if (res && res.ok) {
+        const devTip = res.devCode ? `（测试码：${res.devCode}）` : '';
+        elCfgStatus.textContent = `验证码已发送${devTip}`;
+        elCfgStatus.className = 'bs-config-status ok';
+      } else {
+        elCfgStatus.textContent = res?.error || '发送失败';
+        elCfgStatus.className = 'bs-config-status err';
+      }
+    } catch (err) {
+      elCfgStatus.textContent = err?.message || '发送异常';
+      elCfgStatus.className = 'bs-config-status err';
+    } finally {
+      elCloudSendOtp.disabled = false;
+    }
+  });
+
+  elCloudLogin.addEventListener('click', async () => {
+    const email = elCloudEmail.value.trim();
+    const code = elCloudOtp.value.trim();
+    const inviteCode = elCloudInvite.value.trim().toUpperCase();
+    if (!email || !code) {
+      elCfgStatus.textContent = '请填写邮箱和 6 位验证码';
+      elCfgStatus.className = 'bs-config-status err';
+      return;
+    }
+    elCloudLogin.disabled = true;
+    elCfgStatus.textContent = '正在登录...';
+    elCfgStatus.className = 'bs-config-status';
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'CLOUD_VERIFY_OTP',
+        payload: { serverUrl: aiConfig.cloudServerUrl, email, code, inviteCode }
+      });
+      if (res && res.ok && res.token && res.user) {
+        saveAiConfigPatch(
+          {
+            mode: 'cloud',
+            cloudToken: res.token,
+            cloudEmail: res.user.email,
+            cloudCredits: res.user.credits,
+            cloudInviteCode: res.user.inviteCode
+          },
+          () => {
+            renderAiConfigBox();
+            renderAiChat();
+            showToast(res.isNewUser ? '欢迎加入！已赠送 5 积分' : '登录成功');
+          }
+        );
+      } else {
+        elCfgStatus.textContent = res?.error || '验证失败';
+        elCfgStatus.className = 'bs-config-status err';
+      }
+    } catch (err) {
+      elCfgStatus.textContent = err?.message || '登录异常';
+      elCfgStatus.className = 'bs-config-status err';
+    } finally {
+      elCloudLogin.disabled = false;
+    }
+  });
+
+  elCloudRedeemBtn.addEventListener('click', async () => {
+    const code = elCloudRedeemInput.value.trim().toUpperCase();
+    if (!code) {
+      elCfgStatus.textContent = '请输入激活码 / 卡密';
+      elCfgStatus.className = 'bs-config-status err';
+      return;
+    }
+    elCloudRedeemBtn.disabled = true;
+    elCfgStatus.textContent = '正在兑换积分...';
+    elCfgStatus.className = 'bs-config-status';
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'CLOUD_REDEEM_CODE',
+        payload: { serverUrl: aiConfig.cloudServerUrl, token: aiConfig.cloudToken, code }
+      });
+      if (res && res.ok) {
+        elCloudRedeemInput.value = '';
+        saveAiConfigPatch({ cloudCredits: res.credits }, () => {
+          renderAiConfigBox();
+          renderAiChat();
+        });
+        elCfgStatus.textContent = `兑换成功！+${res.added} 积分，当前余额 ${res.credits} 积分`;
+        elCfgStatus.className = 'bs-config-status ok';
+        showToast(`充值成功 +${res.added} 积分`);
+      } else {
+        elCfgStatus.textContent = res?.error || '兑换失败';
+        elCfgStatus.className = 'bs-config-status err';
+      }
+    } catch (err) {
+      elCfgStatus.textContent = err?.message || '兑换异常';
+      elCfgStatus.className = 'bs-config-status err';
+    } finally {
+      elCloudRedeemBtn.disabled = false;
+    }
+  });
+
+  elCloudCopyInvite.addEventListener('click', async () => {
+    if (!aiConfig.cloudInviteCode) return;
+    try {
+      await navigator.clipboard.writeText(aiConfig.cloudInviteCode);
+      showToast('已复制邀请码，好友首单双方各得 5 积分');
+    } catch (_) {}
+  });
+
+  elCloudConsole.addEventListener('click', () => {
+    const base = (aiConfig.cloudServerUrl || DEFAULT_AI_CONFIG.cloudServerUrl).replace(/\/+$/, '');
+    const hash = aiConfig.cloudToken ? `#token=${encodeURIComponent(aiConfig.cloudToken)}` : '';
+    window.open(`${base}/${hash}`, '_blank');
+  });
+
+  elCloudLogout.addEventListener('click', async () => {
+    await chrome.runtime.sendMessage({
+      type: 'CLOUD_LOGOUT',
+      payload: { serverUrl: aiConfig.cloudServerUrl, token: aiConfig.cloudToken }
+    }).catch(() => {});
+    saveAiConfigPatch(
+      { cloudToken: '', cloudEmail: '', cloudCredits: 0, cloudInviteCode: '' },
+      () => {
+        renderAiConfigBox();
+        renderAiChat();
+        showToast('已退出登录');
+      }
+    );
+  });
+
   elCfgPreset.addEventListener('change', () => {
     const preset = AI_PRESETS[elCfgPreset.value];
     if (preset && elCfgPreset.value !== 'custom') {
@@ -2209,6 +2565,8 @@
 
   function readConfigForm() {
     return {
+      ...aiConfig,
+      mode: 'byok',
       preset: elCfgPreset.value,
       format: elCfgFormat.value,
       baseUrl: elCfgBaseUrl.value.trim(),

@@ -410,8 +410,222 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'CLOUD_SEND_OTP') {
+    (async () => {
+      try {
+        const { serverUrl, email } = message.payload || {};
+        const data = await cloudFetch(serverUrl, '/api/auth/send-otp', {
+          method: 'POST',
+          body: { email }
+        });
+        sendResponse({ ok: true, ...data });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || '发送验证码失败' });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CLOUD_VERIFY_OTP') {
+    (async () => {
+      try {
+        const { serverUrl, email, code, inviteCode } = message.payload || {};
+        const biliUidHash = await getBiliUidHash();
+        const data = await cloudFetch(serverUrl, '/api/auth/verify-otp', {
+          method: 'POST',
+          body: { email, code, inviteCode, biliUidHash }
+        });
+        sendResponse({ ok: true, ...data });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || '登录验证失败' });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CLOUD_GET_ME') {
+    (async () => {
+      try {
+        const { serverUrl, token } = message.payload || {};
+        const data = await cloudFetch(serverUrl, '/api/user/me', {
+          method: 'GET',
+          token
+        });
+        sendResponse({ ok: true, ...data });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || '获取账户信息失败' });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CLOUD_REDEEM_CODE') {
+    (async () => {
+      try {
+        const { serverUrl, token, code } = message.payload || {};
+        const data = await cloudFetch(serverUrl, '/api/redeem', {
+          method: 'POST',
+          token,
+          body: { code }
+        });
+        sendResponse({ ok: true, ...data });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || '激活码兑换失败' });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CLOUD_LOGOUT') {
+    (async () => {
+      try {
+        const { serverUrl, token } = message.payload || {};
+        if (token) {
+          await cloudFetch(serverUrl, '/api/auth/logout', { method: 'POST', token }).catch(() => {});
+        }
+        sendResponse({ ok: true });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || '退出失败' });
+      }
+    })();
+    return true;
+  }
+
   return false;
 });
+
+// ==================== 云端会员服务辅助 ====================
+const DEFAULT_CLOUD_SERVER = 'https://bilibiliscript.top';
+
+async function sha256Hex(str) {
+  const buf = new TextEncoder().encode(String(str));
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function getBiliUidHash() {
+  try {
+    const resp = await fetch('https://api.bilibili.com/x/web-interface/nav', {
+      credentials: 'include'
+    });
+    const json = await resp.json();
+    const mid = json?.data?.mid;
+    if (mid) {
+      return await sha256Hex(`bili-mid:${mid}`);
+    }
+  } catch (_) {}
+  return '';
+}
+
+async function cloudFetch(serverUrl, path, { method = 'GET', token = '', body = null } = {}) {
+  const base = normalizeBaseUrl(serverUrl, DEFAULT_CLOUD_SERVER);
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const resp = await fetch(`${base}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined
+  });
+
+  const text = await resp.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch (_) {}
+
+  if (!resp.ok) {
+    throw new Error(json?.error || json?.message || `服务请求失败 (HTTP ${resp.status})`);
+  }
+  return json || {};
+}
+
+async function streamCloudAiChat(config, systemPrompt, messages, meta, onChunk, onMeta, signal) {
+  const base = normalizeBaseUrl(config.cloudServerUrl, DEFAULT_CLOUD_SERVER);
+  const token = String(config.cloudToken || '').trim();
+  if (!token) {
+    throw new Error('请先在设置中登录「会员激活码」账号，或切换为「自带 API Key」模式');
+  }
+
+  const resp = await fetch(`${base}/api/ai/chat`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({
+      systemPrompt,
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      videoBvid: meta?.videoBvid || '',
+      videoDuration: Number(meta?.videoDuration || 0),
+      action: meta?.action || 'summary',
+      stream: true
+    }),
+    signal
+  });
+
+  if (!resp.ok) {
+    throw new Error(await parseErrorResponse(resp));
+  }
+
+  const remainingHeader = resp.headers.get('X-Credits-Remaining');
+  const costHeader = resp.headers.get('X-Credits-Cost');
+  const rewardHeader = resp.headers.get('X-Invite-Rewarded');
+  if (remainingHeader !== null && onMeta) {
+    onMeta({
+      credits: Number(remainingHeader),
+      cost: Number(costHeader || 0),
+      inviteRewarded: rewardHeader === '1'
+    });
+  }
+
+  const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json')) {
+    const json = await resp.json();
+    const fullText = extractTextFromJson('openai', json) || json?.content || '';
+    if (fullText) onChunk(fullText);
+    if (typeof json?.credits === 'number' && onMeta) {
+      onMeta({
+        credits: json.credits,
+        cost: Number(json.cost || 0),
+        inviteRewarded: Boolean(json.inviteRewarded)
+      });
+    }
+    return;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() || '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || !line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+
+      try {
+        const json = JSON.parse(dataStr);
+        if (json?.type === 'meta' && onMeta) {
+          onMeta(json);
+          continue;
+        }
+        const delta = extractDeltaFromChunk('openai', json);
+        if (delta) onChunk(delta);
+      } catch (_) {}
+    }
+  }
+}
 
 // ==================== 多格式 AI API 客户端 ====================
 function normalizeBaseUrl(url, fallback) {
@@ -719,18 +933,24 @@ chrome.runtime.onConnect.addListener((port) => {
       controller = new AbortController();
 
       try {
-        const { config, systemPrompt, messages } = msg.payload || {};
-        await streamAiChat(
-          config,
-          systemPrompt,
-          messages,
-          (chunk) => {
-            try {
-              port.postMessage({ type: 'CHUNK', chunk });
-            } catch (_) {}
-          },
-          controller.signal
-        );
+        const { config, systemPrompt, messages, meta } = msg.payload || {};
+        const onChunk = (chunk) => {
+          try {
+            port.postMessage({ type: 'CHUNK', chunk });
+          } catch (_) {}
+        };
+        const onMeta = (metaInfo) => {
+          try {
+            port.postMessage({ type: 'META', meta: metaInfo });
+          } catch (_) {}
+        };
+
+        if ((config?.mode || 'cloud') === 'cloud') {
+          await streamCloudAiChat(config, systemPrompt, messages, meta, onChunk, onMeta, controller.signal);
+        } else {
+          await streamAiChat(config, systemPrompt, messages, onChunk, controller.signal);
+        }
+
         try {
           port.postMessage({ type: 'DONE' });
         } catch (_) {}
