@@ -565,8 +565,16 @@ async function getBiliUidHash() {
   return '';
 }
 
+function resolveCloudServerUrl(serverUrl) {
+  const raw = normalizeBaseUrl(serverUrl, DEFAULT_CLOUD_SERVER);
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(raw)) {
+    return raw;
+  }
+  return DEFAULT_CLOUD_SERVER;
+}
+
 async function cloudFetch(serverUrl, path, { method = 'GET', token = '', body = null } = {}) {
-  const base = normalizeBaseUrl(serverUrl, DEFAULT_CLOUD_SERVER);
+  const base = resolveCloudServerUrl(serverUrl);
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -589,7 +597,7 @@ async function cloudFetch(serverUrl, path, { method = 'GET', token = '', body = 
 }
 
 async function streamCloudAiChat(config, systemPrompt, messages, meta, onChunk, onMeta, signal) {
-  const base = normalizeBaseUrl(config.cloudServerUrl, DEFAULT_CLOUD_SERVER);
+  const base = resolveCloudServerUrl(config.cloudServerUrl);
   const token = String(config.cloudToken || '').trim();
   if (!token) {
     throw new Error('请先在设置中登录「会员激活码」账号，或切换为「自带 API Key」模式');
@@ -847,6 +855,15 @@ function extractDeltaFromChunk(format, json) {
 
 async function parseErrorResponse(resp) {
   const status = resp.status;
+  let safeUrl = '';
+  try {
+    if (resp.url) {
+      const u = new URL(resp.url);
+      u.searchParams.delete('key');
+      safeUrl = u.toString();
+    }
+  } catch (_) {}
+
   let text = '';
   try {
     text = await resp.text();
@@ -858,6 +875,10 @@ async function parseErrorResponse(resp) {
       (typeof json === 'string' ? json : '');
     if (msg) return `API 请求失败 (${status}): ${msg}`;
   } catch (_) {}
+
+  if (/^\s*<!doctype html|^\s*<html/i.test(text)) {
+    return `API 接口返回网页错误 (HTTP ${status})${safeUrl ? `，请求地址：${safeUrl}` : ''}。请点击右上角插件图标核对当前模式与接口地址（Base URL / API 格式）。`;
+  }
   return `API 请求失败 (HTTP ${status})${text ? `: ${text.slice(0, 160)}` : ''}`;
 }
 
