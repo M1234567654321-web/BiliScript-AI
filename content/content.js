@@ -1557,14 +1557,18 @@
       }
     </style>
 
-    <div class="bs-fab bs-hidden" id="bsFab" title="展开B站口播字幕与AI面板">
+    <div class="bs-fab bs-hidden" id="bsFab" title="展开哔搭子面板">
       <span class="bs-fab-icon">
-        <svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="2" y="4" width="20" height="16" rx="3"/>
-          <path d="M6 12h4"/><path d="M14 12h4"/><path d="M6 16h8"/>
+        <svg class="bs-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3.5L10.5 6.5"/>
+          <path d="M16 3.5L13.5 6.5"/>
+          <rect x="3" y="6.5" width="18" height="14" rx="4.5"/>
+          <circle cx="9" cy="12.5" r="1.25" fill="currentColor" stroke="none"/>
+          <circle cx="15" cy="12.5" r="1.25" fill="currentColor" stroke="none"/>
+          <path d="M9.8 15.8c.7.9 1.4 1.2 2.2 1.2s1.5-.3 2.2-1.2"/>
         </svg>
       </span>
-      <span>字幕 & AI</span>
+      <span>哔搭子</span>
       <span class="bs-fab-badge" id="bsFabBadge">0</span>
     </div>
 
@@ -1572,9 +1576,13 @@
       <div class="bs-header" id="bsHeader">
         <div class="bs-title-wrap">
           <div class="bs-logo">
-            <svg class="bs-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="4" width="20" height="16" rx="3"/>
-              <path d="M6 12h4"/><path d="M14 12h4"/><path d="M6 16h8"/>
+            <svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3.5L10.5 6.5"/>
+              <path d="M16 3.5L13.5 6.5"/>
+              <rect x="3" y="6.5" width="18" height="14" rx="4.5"/>
+              <circle cx="9" cy="12.5" r="1.3" fill="currentColor" stroke="none"/>
+              <circle cx="15" cy="12.5" r="1.3" fill="currentColor" stroke="none"/>
+              <path d="M9.8 15.8c.7.9 1.4 1.2 2.2 1.2s1.5-.3 2.2-1.2"/>
             </svg>
           </div>
           <span class="bs-title">哔搭子</span>
