@@ -516,6 +516,7 @@
   }
 
   // ==================== Shadow DOM UI 构建 ====================
+  const LOGO_URL = chrome.runtime.getURL('icons/icon128.png');
   const host = document.createElement('div');
   host.id = 'bili-sub-ext-host';
   host.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;z-index:2147483640;';
@@ -1366,12 +1367,128 @@
         text-align: center;
         background: radial-gradient(circle at 50% 28%, rgba(236, 246, 255, 0.65) 0%, rgba(255, 255, 255, 0) 70%);
       }
-      .bs-ai-welcome-title {
-        font-size: 16px;
-        font-weight: 700;
-        color: #18191c;
-        margin-bottom: 18px;
-        letter-spacing: 0.2px;
+      .bs-ai-welcome-logo {
+        width: 58px;
+        height: 58px;
+        border-radius: 14px;
+        margin-bottom: 20px;
+        box-shadow: 0 8px 22px rgba(251, 114, 153, 0.22);
+        user-select: none;
+      }
+      .bs-logo-img {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        display: block;
+        flex-shrink: 0;
+      }
+      .bs-fab-img {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        display: block;
+        flex-shrink: 0;
+      }
+      .bs-model-badge {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: #64748b;
+        max-width: 210px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        user-select: none;
+        padding: 0 4px;
+      }
+
+      /* 底部简约双图标 + 弹出菜单 */
+      .bs-footer-min {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 7px 14px;
+        border-top: 1px solid rgba(0, 0, 0, 0.06);
+        background: #fafafa;
+      }
+      .bs-menu-wrap {
+        position: relative;
+        display: inline-flex;
+      }
+      .bs-footer-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        background: #ffffff;
+        color: #475569;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease;
+      }
+      .bs-footer-icon:hover:not(:disabled) {
+        border-color: #fb7299;
+        color: #fb7299;
+        background: #fff5f8;
+      }
+      .bs-footer-icon:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      .bs-popover {
+        position: absolute;
+        bottom: calc(100% + 8px);
+        right: 0;
+        min-width: 152px;
+        background: #ffffff;
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        border-radius: 10px;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+        padding: 4px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        z-index: 20;
+      }
+      .bs-popover.bs-popover-left {
+        right: auto;
+        left: 0;
+      }
+      .bs-popover-item {
+        width: 100%;
+        text-align: left;
+        border: none;
+        background: transparent;
+        color: #1e293b;
+        font-size: 12px;
+        padding: 7px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.12s, color 0.12s;
+      }
+      .bs-popover-item:hover {
+        background: #fff0f5;
+        color: #fb7299;
+      }
+      .bs-msg-copy-btn {
+        width: 24px;
+        height: 24px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: #64748b;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: background 0.15s, color 0.15s;
+      }
+      .bs-msg-copy-btn:hover {
+        background: rgba(0, 0, 0, 0.06);
+        color: #fb7299;
       }
       .bs-prompt-pills {
         display: flex;
@@ -1558,16 +1675,7 @@
     </style>
 
     <div class="bs-fab bs-hidden" id="bsFab" title="展开哔搭子面板">
-      <span class="bs-fab-icon">
-        <svg class="bs-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M8 3.5L10.5 6.5"/>
-          <path d="M16 3.5L13.5 6.5"/>
-          <rect x="3" y="6.5" width="18" height="14" rx="4.5"/>
-          <circle cx="9" cy="12.5" r="1.25" fill="currentColor" stroke="none"/>
-          <circle cx="15" cy="12.5" r="1.25" fill="currentColor" stroke="none"/>
-          <path d="M9.8 15.8c.7.9 1.4 1.2 2.2 1.2s1.5-.3 2.2-1.2"/>
-        </svg>
-      </span>
+      <img class="bs-fab-img" src="${LOGO_URL}" alt="哔搭子" />
       <span>哔搭子</span>
       <span class="bs-fab-badge" id="bsFabBadge">0</span>
     </div>
@@ -1575,16 +1683,7 @@
     <div class="bs-panel bs-hidden" id="bsPanel">
       <div class="bs-header" id="bsHeader">
         <div class="bs-title-wrap">
-          <div class="bs-logo">
-            <svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M8 3.5L10.5 6.5"/>
-              <path d="M16 3.5L13.5 6.5"/>
-              <rect x="3" y="6.5" width="18" height="14" rx="4.5"/>
-              <circle cx="9" cy="12.5" r="1.3" fill="currentColor" stroke="none"/>
-              <circle cx="15" cy="12.5" r="1.3" fill="currentColor" stroke="none"/>
-              <path d="M9.8 15.8c.7.9 1.4 1.2 2.2 1.2s1.5-.3 2.2-1.2"/>
-            </svg>
-          </div>
+          <img class="bs-logo-img" src="${LOGO_URL}" alt="哔搭子" />
           <span class="bs-title">哔搭子</span>
         </div>
         <div class="bs-header-actions">
@@ -1642,11 +1741,32 @@
 
         <div class="bs-body" id="bsBody"></div>
 
-        <div class="bs-footer">
-          <button class="bs-btn primary" id="bsCopyPlain" disabled>复制口播稿</button>
-          <button class="bs-btn" id="bsCopyTime" disabled>带时间复制</button>
-          <button class="bs-btn bs-btn-sm" id="bsExportTxt" disabled title="下载 TXT 文本">TXT</button>
-          <button class="bs-btn bs-btn-sm" id="bsExportSrt" disabled title="下载 SRT 字幕">SRT</button>
+        <div class="bs-footer-min">
+          <div class="bs-menu-wrap">
+            <button class="bs-footer-icon" id="bsCopyMenuBtn" title="复制字幕" type="button" disabled>
+              <svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            </button>
+            <div class="bs-popover bs-hidden" id="bsCopyPopover">
+              <button class="bs-popover-item" id="bsCopyPlain" type="button">复制纯文本口播稿</button>
+              <button class="bs-popover-item" id="bsCopyTime" type="button">复制带时间戳字幕</button>
+            </div>
+          </div>
+          <div class="bs-menu-wrap">
+            <button class="bs-footer-icon" id="bsExportMenuBtn" title="导出字幕文件" type="button" disabled>
+              <svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+            </button>
+            <div class="bs-popover bs-hidden" id="bsExportPopover">
+              <button class="bs-popover-item" id="bsExportTxt" type="button">导出 TXT 文本</button>
+              <button class="bs-popover-item" id="bsExportSrt" type="button">导出 SRT 字幕</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1782,12 +1902,7 @@
                 </button>
               </div>
               <div class="bs-composer-right">
-                <button class="bs-model-pill" id="bsAiConfigToggle" title="切换或配置 AI 模型" type="button">
-                  <span id="bsModelLabel">配置 AI 模型</span>
-                  <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="6 9 12 15 18 9"/>
-                  </svg>
-                </button>
+                <span class="bs-model-badge" id="bsModelLabel">云端模型</span>
                 <button class="bs-send-btn" id="bsAiSend" title="发送" type="button">
                   <svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="12" y1="19" x2="12" y2="5"/>
@@ -1824,6 +1939,10 @@
   const elFollowBtn = shadow.getElementById('bsFollowBtn');
   const elViewBtn = shadow.getElementById('bsViewBtn');
   const elBody = shadow.getElementById('bsBody');
+  const elCopyMenuBtn = shadow.getElementById('bsCopyMenuBtn');
+  const elCopyPopover = shadow.getElementById('bsCopyPopover');
+  const elExportMenuBtn = shadow.getElementById('bsExportMenuBtn');
+  const elExportPopover = shadow.getElementById('bsExportPopover');
   const elCopyPlain = shadow.getElementById('bsCopyPlain');
   const elCopyTime = shadow.getElementById('bsCopyTime');
   const elExportTxt = shadow.getElementById('bsExportTxt');
@@ -1905,9 +2024,7 @@
     elPaneAi.classList.toggle('bs-hidden', isSub);
 
     if (!isSub) {
-      if (!isAiConfigured()) {
-        state.aiShowConfig = true;
-      }
+      state.aiShowConfig = false;
       renderAiConfigBox();
       renderAiChat();
     }
@@ -1923,6 +2040,8 @@
     elViewBtn.textContent = state.viewMode === 'article' ? '时间轴' : '段落';
 
     const hasSubtitles = count > 0 && !state.loading;
+    elCopyMenuBtn.disabled = !hasSubtitles;
+    elExportMenuBtn.disabled = !hasSubtitles;
     elCopyPlain.disabled = !hasSubtitles;
     elCopyTime.disabled = !hasSubtitles;
     elExportTxt.disabled = !hasSubtitles;
@@ -1939,7 +2058,7 @@
     const configured = isAiConfigured();
     const isCloud = (aiConfig.mode || 'cloud') === 'cloud';
     if (!configured) {
-      elModelLabel.textContent = '配置 AI 服务';
+      elModelLabel.textContent = '请在插件图标中配置 AI';
     } else if (isCloud) {
       elModelLabel.textContent = `云端模型 · 余额 ${aiConfig.cloudCredits ?? 0}`;
     } else {
@@ -2128,7 +2247,7 @@
       const configured = isAiConfigured();
       elAiChat.innerHTML = `
         <div class="bs-ai-welcome">
-          <div class="bs-ai-welcome-title">围绕这期视频，问点什么</div>
+          <img class="bs-ai-welcome-logo" src="${LOGO_URL}" alt="哔搭子" />
           <div class="bs-prompt-pills">
             <button class="bs-prompt-pill" data-quick-prompt="summarize" type="button">一键总结这期视频的核心内容</button>
             <button class="bs-prompt-pill" data-quick-prompt="keypoints" type="button">提炼视频里最有价值的干货知识点</button>
@@ -2137,7 +2256,7 @@
           ${
             configured
               ? '<div class="bs-ai-welcome-hint">AI 回复中的时间戳可一键点击跳转原视频</div>'
-              : '<div class="bs-ai-welcome-hint">点击下方模型按钮配置 AI API 或登录免配置云端模型</div>'
+              : '<div class="bs-ai-welcome-hint">请点击浏览器右上角「哔搭子」图标登录或配置 AI</div>'
           }
         </div>
       `;
@@ -2165,9 +2284,18 @@
             ${
               !isLastStreaming && msg.content && !msg.error
                 ? `<div class="bs-msg-meta">
-                     <span>${escapeHtml(aiConfig.model)}</span>
-                     <button class="bs-mini-link" data-copy-idx="${idx}">复制纯文本</button>
-                     <button class="bs-mini-link" data-copy-md-idx="${idx}">复制MD</button>
+                     <div class="bs-menu-wrap">
+                       <button class="bs-msg-copy-btn" data-toggle-msg-copy="${idx}" title="复制回答" type="button">
+                         <svg class="bs-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                           <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                         </svg>
+                       </button>
+                       <div class="bs-popover bs-popover-left bs-hidden" data-msg-copy-menu="${idx}">
+                         <button class="bs-popover-item" data-copy-idx="${idx}" type="button">复制干净纯文本</button>
+                         <button class="bs-popover-item" data-copy-md-idx="${idx}" type="button">复制原始 Markdown</button>
+                       </div>
+                     </div>
                    </div>`
                 : ''
             }
@@ -2204,9 +2332,9 @@
 
     if (!isAiConfigured()) {
       state.activeTab = 'ai';
-      state.aiShowConfig = true;
+      state.aiShowConfig = false;
       updateTabs();
-      showToast('请先填写并保存 AI API 配置');
+      showToast('请点击浏览器右上角「哔搭子」图标登录或配置 AI');
       return;
     }
 
@@ -2581,19 +2709,46 @@
     if (!Number.isNaN(from)) seekTo(from);
   });
 
+  function closeAllPopovers() {
+    shadow.querySelectorAll('.bs-popover').forEach((p) => p.classList.add('bs-hidden'));
+  }
+
+  shadow.addEventListener('click', (e) => {
+    if (!e.target.closest('.bs-menu-wrap')) {
+      closeAllPopovers();
+    }
+  });
+
+  elCopyMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wasHidden = elCopyPopover.classList.contains('bs-hidden');
+    closeAllPopovers();
+    if (wasHidden) elCopyPopover.classList.remove('bs-hidden');
+  });
+
+  elExportMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wasHidden = elExportPopover.classList.contains('bs-hidden');
+    closeAllPopovers();
+    if (wasHidden) elExportPopover.classList.remove('bs-hidden');
+  });
+
   elCopyPlain.addEventListener('click', async () => {
+    closeAllPopovers();
     if (!state.subtitles.length) return;
     const ok = await copyToClipboard(buildPlainText(state.subtitles));
     showToast(ok ? `已复制全部 ${state.subtitles.length} 句纯文本` : '复制失败');
   });
 
   elCopyTime.addEventListener('click', async () => {
+    closeAllPopovers();
     if (!state.subtitles.length) return;
     const ok = await copyToClipboard(buildTimestampedText(state.subtitles));
     showToast(ok ? '已复制带时间戳字幕' : '复制失败');
   });
 
   elExportTxt.addEventListener('click', () => {
+    closeAllPopovers();
     if (!state.subtitles.length) return;
     const title = state.videoInfo?.title || state.videoKey || 'bilibili_subtitle';
     const part = state.videoInfo?.partTitle ? `_${state.videoInfo.partTitle}` : '';
@@ -2603,6 +2758,7 @@
   });
 
   elExportSrt.addEventListener('click', () => {
+    closeAllPopovers();
     if (!state.subtitles.length) return;
     const title = state.videoInfo?.title || state.videoKey || 'bilibili_subtitle';
     const part = state.videoInfo?.partTitle ? `_${state.videoInfo.partTitle}` : '';
@@ -2680,12 +2836,14 @@
     renderAiChat();
   });
 
-  elAiConfigToggle.addEventListener('click', () => {
-    state.aiShowConfig = !state.aiShowConfig;
-    elCfgStatus.textContent = '';
-    elCfgStatus.className = 'bs-config-status';
-    renderAiConfigBox();
-  });
+  if (elAiConfigToggle) {
+    elAiConfigToggle.addEventListener('click', () => {
+      state.aiShowConfig = !state.aiShowConfig;
+      elCfgStatus.textContent = '';
+      elCfgStatus.className = 'bs-config-status';
+      renderAiConfigBox();
+    });
+  }
 
   elAiConfigClose.addEventListener('click', () => {
     state.aiShowConfig = false;
@@ -2986,8 +3144,22 @@
       return;
     }
 
+    const toggleCopyBtn = e.target.closest('[data-toggle-msg-copy]');
+    if (toggleCopyBtn) {
+      e.stopPropagation();
+      const idx = toggleCopyBtn.dataset.toggleMsgCopy;
+      const menu = elAiChat.querySelector(`[data-msg-copy-menu="${idx}"]`);
+      if (menu) {
+        const wasHidden = menu.classList.contains('bs-hidden');
+        closeAllPopovers();
+        if (wasHidden) menu.classList.remove('bs-hidden');
+      }
+      return;
+    }
+
     const copyBtn = e.target.closest('[data-copy-idx]');
     if (copyBtn) {
+      closeAllPopovers();
       const idx = parseInt(copyBtn.dataset.copyIdx, 10);
       const msg = state.aiMessages[idx];
       if (msg && msg.content) {
@@ -3000,6 +3172,7 @@
 
     const copyMdBtn = e.target.closest('[data-copy-md-idx]');
     if (copyMdBtn) {
+      closeAllPopovers();
       const idx = parseInt(copyMdBtn.dataset.copyMdIdx, 10);
       const msg = state.aiMessages[idx];
       if (msg && msg.content) {
