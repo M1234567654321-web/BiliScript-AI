@@ -88,17 +88,22 @@
     error: '',
     expanded: true,
     activeTab: 'subtitle', // 'subtitle' | 'ai'
-    viewMode: 'article', // 'article' | 'timeline' (默认优先段落模式，阅读更流畅)
+    viewMode: 'timeline', // 'timeline' | 'article' (默认优先时间轴模式)
     searchQuery: '',
     activeIndex: -1,
     activeParaIndex: -1,
     userScrollingUntil: 0,
+    // 翻译状态
+    translateLang: 'off', // 'off' | 'zh-Hans' | 'en' | 'ja' | 'ko' | 'zh-Hant'
+    translating: false,
+    translatedTexts: null, // string[] | null
     // AI 状态
     aiMessages: [], // [{ role: 'user'|'assistant', content: string, error?: boolean }]
     aiGenerating: false,
     aiShowConfig: false
   };
 
+  const translationCache = new Map();
   let activeAiPort = null;
 
   // ==================== 工具函数 ====================
@@ -345,18 +350,35 @@
     } catch (_) {}
   }
 
+  function getTranslatedLine(index) {
+    if (state.translateLang === 'off' || !Array.isArray(state.translatedTexts)) return '';
+    return state.translatedTexts[index] || '';
+  }
+
   function buildPlainText(subtitles) {
+    if (state.translateLang !== 'off' && Array.isArray(state.translatedTexts)) {
+      return subtitles
+        .map((s) => {
+          const tr = getTranslatedLine(s.index);
+          return tr ? `${s.content}\n${tr}` : s.content;
+        })
+        .join('\n\n');
+    }
     return subtitles.map((s) => s.content).join('\n');
   }
 
-  function joinParagraphSentences(items) {
+  function joinParagraphSentences(items, useTranslated = false) {
     let result = '';
     for (let i = 0; i < items.length; i++) {
-      const text = items[i].content;
+      const text = useTranslated ? getTranslatedLine(items[i].index) : items[i].content;
       if (!text) continue;
       if (result) {
         const lastChar = result[result.length - 1];
-        result += /[，。！？；：、,.!?;:]/.test(lastChar) ? text : `，${text}`;
+        if (useTranslated && /^[a-zA-Z0-9]/.test(text)) {
+          result += ` ${text}`;
+        } else {
+          result += /[，。！？；：、,.!?;:]/.test(lastChar) ? text : `，${text}`;
+        }
       } else {
         result = text;
       }
@@ -369,6 +391,7 @@
     const paragraphs = [];
     let current = [];
     let charCount = 0;
+    const hasTrans = state.translateLang !== 'off' && Array.isArray(state.translatedTexts);
 
     for (let i = 0; i < subtitles.length; i++) {
       const item = subtitles[i];
@@ -380,7 +403,8 @@
           index: paragraphs.length,
           from: current[0].from,
           to: current[current.length - 1].to || current[current.length - 1].from + 2,
-          text: joinParagraphSentences(current)
+          text: joinParagraphSentences(current, false),
+          transText: hasTrans ? joinParagraphSentences(current, true) : ''
         });
         current = [];
         charCount = 0;
@@ -393,21 +417,29 @@
         index: paragraphs.length,
         from: current[0].from,
         to: current[current.length - 1].to || current[current.length - 1].from + 2,
-        text: joinParagraphSentences(current)
+        text: joinParagraphSentences(current, false),
+        transText: hasTrans ? joinParagraphSentences(current, true) : ''
       });
     }
     return paragraphs;
   }
 
   function buildTimestampedText(subtitles) {
-    return subtitles.map((s) => `[${formatTime(s.from)}] ${s.content}`).join('\n');
+    return subtitles
+      .map((s) => {
+        const tr = getTranslatedLine(s.index);
+        return tr ? `[${formatTime(s.from)}] ${s.content}\n${tr}` : `[${formatTime(s.from)}] ${s.content}`;
+      })
+      .join('\n');
   }
 
   function buildSrtText(subtitles) {
     return subtitles
       .map((s, idx) => {
         const end = s.to > s.from ? s.to : s.from + 2;
-        return `${idx + 1}\n${formatSrtTime(s.from)} --> ${formatSrtTime(end)}\n${s.content}\n`;
+        const tr = getTranslatedLine(s.index);
+        const textBlock = tr ? `${s.content}\n${tr}` : s.content;
+        return `${idx + 1}\n${formatSrtTime(s.from)} --> ${formatSrtTime(end)}\n${textBlock}\n`;
       })
       .join('\n');
   }
@@ -1273,54 +1305,237 @@
         color: #fff;
       }
 
-      /* 底部提问输入栏 */
-      .bs-ai-input-bar {
-        display: flex;
-        align-items: flex-end;
-        gap: 6px;
-        padding: 8px 10px;
-        border-top: 1px solid rgba(0, 0, 0, 0.06);
-        background: #fafafa;
-      }
-      .bs-textarea {
-        flex: 1;
-        min-height: 34px;
-        max-height: 88px;
-        resize: none;
-        border: 1px solid rgba(0, 0, 0, 0.12);
-        border-radius: 8px;
-        padding: 7px 10px;
-        font-size: 12.5px;
-        font-family: inherit;
+      /* 翻译下拉与双语译文 */
+      .bs-lang-select {
+        height: 28px;
+        max-width: 88px;
+        border-radius: 7px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
         background: #fff;
-        color: #18191c;
+        color: #61666d;
+        font-size: 12px;
+        padding: 0 5px;
         outline: none;
-        line-height: 1.45;
-      }
-      .bs-textarea:focus {
-        border-color: #fb7299;
-      }
-      .bs-send-btn {
-        height: 34px;
-        padding: 0 13px;
-        border-radius: 8px;
-        border: none;
-        background: #fb7299;
-        color: #fff;
-        font-size: 12.5px;
-        font-weight: 600;
         cursor: pointer;
         flex-shrink: 0;
+      }
+      .bs-lang-select.active {
+        background: #e6f7ff;
+        border-color: #00aeec;
+        color: #008ac5;
+        font-weight: 600;
+      }
+      .bs-trans-banner {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 6px 10px;
+        margin-bottom: 6px;
+        border-radius: 8px;
+        background: #f0f9ff;
+        color: #0369a1;
+        font-size: 12px;
+      }
+      .bs-trans {
+        display: block;
+        margin-top: 3px;
+        font-size: 12px;
+        color: #64748b;
+        line-height: 1.5;
+        font-weight: 400;
+      }
+      .bs-para-trans {
+        display: block;
+        margin-top: 6px;
+        padding-top: 6px;
+        border-top: 1px dashed rgba(0, 0, 0, 0.08);
+        font-size: 12px;
+        color: #64748b;
+        line-height: 1.65;
+      }
+
+      /* AI 问答欢迎空状态（参考居中大胶囊风格） */
+      .bs-ai-welcome {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 20px 16px;
+        text-align: center;
+        background: radial-gradient(circle at 50% 28%, rgba(236, 246, 255, 0.65) 0%, rgba(255, 255, 255, 0) 70%);
+      }
+      .bs-ai-star {
+        margin-bottom: 12px;
+        filter: drop-shadow(0 4px 10px rgba(251, 114, 153, 0.25));
+      }
+      .bs-ai-welcome-title {
+        font-size: 16px;
+        font-weight: 700;
+        color: #18191c;
+        margin-bottom: 18px;
+        letter-spacing: 0.2px;
+      }
+      .bs-prompt-pills {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+      }
+      .bs-prompt-pill {
+        max-width: 92%;
+        padding: 10px 18px;
+        border-radius: 999px;
+        border: 1px solid rgba(15, 23, 42, 0.06);
+        background: #ffffff;
+        color: #1e293b;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06);
+        transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+      }
+      .bs-prompt-pill:hover:not(:disabled) {
+        transform: translateY(-1px);
+        border-color: rgba(251, 114, 153, 0.45);
+        color: #fb7299;
+        box-shadow: 0 6px 18px rgba(251, 114, 153, 0.14);
+      }
+      .bs-prompt-pill:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .bs-ai-welcome-hint {
+        margin-top: 14px;
+        font-size: 11.5px;
+        color: #8c9199;
+      }
+
+      /* 底部大圆角卡片输入框 */
+      .bs-composer-wrap {
+        padding: 8px 12px 12px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, #f8fafc 40%);
+      }
+      .bs-composer {
+        background: #ffffff;
+        border: 1px solid rgba(15, 23, 42, 0.1);
+        border-radius: 16px;
+        padding: 10px 12px 8px;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        transition: border-color 0.15s, box-shadow 0.15s;
+      }
+      .bs-composer:focus-within {
+        border-color: rgba(0, 174, 236, 0.55);
+        box-shadow: 0 4px 20px rgba(0, 174, 236, 0.12);
+      }
+      .bs-textarea {
+        width: 100%;
+        min-height: 24px;
+        max-height: 88px;
+        resize: none;
+        border: none;
+        padding: 0 2px;
+        font-size: 13px;
+        font-family: inherit;
+        background: transparent;
+        color: #18191c;
+        outline: none;
+        line-height: 1.5;
+      }
+      .bs-textarea::placeholder {
+        color: #94a3b8;
+      }
+      .bs-composer-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .bs-composer-left {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .bs-composer-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .bs-composer-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        border: none;
+        background: transparent;
+        color: #008ac5;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         transition: background 0.15s;
       }
+      .bs-composer-icon:hover:not(:disabled) {
+        background: #f0f9ff;
+      }
+      .bs-composer-icon:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+      }
+      .bs-model-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 26px;
+        max-width: 210px;
+        padding: 0 8px;
+        border-radius: 999px;
+        border: none;
+        background: transparent;
+        color: #475569;
+        font-size: 11.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background 0.15s, color 0.15s;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bs-model-pill:hover {
+        background: #f1f5f9;
+        color: #0f172a;
+      }
+      .bs-model-pill span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bs-send-btn {
+        width: 30px;
+        height: 30px;
+        border-radius: 999px;
+        border: none;
+        background: linear-gradient(135deg, #60a5fa, #38bdf8);
+        color: #fff;
+        cursor: pointer;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: transform 0.15s, opacity 0.15s, background 0.15s;
+      }
       .bs-send-btn:hover:not(:disabled) {
-        background: #ea5e87;
+        transform: scale(1.04);
       }
       .bs-send-btn.stop {
         background: #ef4444;
       }
       .bs-send-btn:disabled {
-        opacity: 0.45;
+        opacity: 0.4;
         cursor: not-allowed;
       }
 
@@ -1401,14 +1616,22 @@
             <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
             <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/>
           </svg>
-          <span>AI 总结与问答</span>
+          <span>AI 问答</span>
         </button>
       </div>
 
       <!-- Tab 1: 口播字幕 -->
       <div class="bs-pane" id="bsPaneSubtitle">
         <div class="bs-toolbar">
-          <input class="bs-search" id="bsSearch" type="text" placeholder="搜索字幕关键词..." />
+          <input class="bs-search" id="bsSearch" type="text" placeholder="搜索字幕..." />
+          <select class="bs-lang-select" id="bsTranslateSelect" title="内置多语言翻译（双语对照）">
+            <option value="off">原文</option>
+            <option value="zh-Hans">译·中文</option>
+            <option value="en">译·English</option>
+            <option value="ja">译·日本語</option>
+            <option value="ko">译·한국어</option>
+            <option value="zh-Hant">译·繁體</option>
+          </select>
           <button class="bs-chip active" id="bsFollowBtn" title="自动跟随视频播放高亮滚动">跟随</button>
           <button class="bs-chip" id="bsViewBtn" title="切换时间轴 / 纯文本段落模式">段落</button>
         </div>
@@ -1423,52 +1646,8 @@
         </div>
       </div>
 
-      <!-- Tab 2: AI 总结与问答 -->
+      <!-- Tab 2: AI 问答 -->
       <div class="bs-pane bs-hidden" id="bsPaneAi">
-        <div class="bs-ai-bar">
-          <button class="bs-ai-quick" id="bsAiSummarize">
-            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
-            </svg>
-            <span>一键总结</span>
-          </button>
-          <button class="bs-ai-quick" id="bsAiKeypoints">
-            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="9"/>
-              <circle cx="12" cy="12" r="5"/>
-              <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
-            </svg>
-            <span>提炼干货</span>
-          </button>
-          <button class="bs-ai-quick" id="bsAiOutline">
-            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="8" y1="6" x2="21" y2="6"/>
-              <line x1="8" y1="12" x2="21" y2="12"/>
-              <line x1="8" y1="18" x2="21" y2="18"/>
-              <circle cx="4" cy="6" r="1" fill="currentColor"/>
-              <circle cx="4" cy="12" r="1" fill="currentColor"/>
-              <circle cx="4" cy="18" r="1" fill="currentColor"/>
-            </svg>
-            <span>章节大纲</span>
-          </button>
-          <span class="bs-ai-spacer"></span>
-          <button class="bs-ai-quick neutral" id="bsAiClear" title="清空当前对话">
-            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="3 6 5 6 21 6"/>
-              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-              <path d="M10 11v6"/><path d="M14 11v6"/>
-            </svg>
-            <span>清空</span>
-          </button>
-          <button class="bs-ai-quick neutral" id="bsAiConfigToggle" title="配置 AI API">
-            <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-            </svg>
-            <span>API</span>
-          </button>
-        </div>
-
         <!-- 内嵌双模式配置面板 -->
         <div class="bs-ai-config bs-hidden" id="bsAiConfigBox">
           <div class="bs-ai-config-title">
@@ -1586,9 +1765,34 @@
 
         <div class="bs-ai-chat" id="bsAiChat"></div>
 
-        <div class="bs-ai-input-bar">
-          <textarea class="bs-textarea" id="bsAiInput" rows="1" placeholder="基于本视频口播内容提问... (Enter发送)"></textarea>
-          <button class="bs-send-btn" id="bsAiSend">发送</button>
+        <div class="bs-composer-wrap">
+          <div class="bs-composer">
+            <textarea class="bs-textarea" id="bsAiInput" rows="1" placeholder="聊聊这个视频，输入问题 Enter 发送..."></textarea>
+            <div class="bs-composer-bar">
+              <div class="bs-composer-left">
+                <button class="bs-composer-icon" id="bsAiClear" title="新对话 / 清空记录" type="button">
+                  <svg class="bs-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="5" x2="12" y2="19"/>
+                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="bs-composer-right">
+                <button class="bs-model-pill" id="bsAiConfigToggle" title="切换或配置 AI 模型" type="button">
+                  <span id="bsModelLabel">配置 AI 模型</span>
+                  <svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </button>
+                <button class="bs-send-btn" id="bsAiSend" title="发送" type="button">
+                  <svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="19" x2="12" y2="5"/>
+                    <polyline points="5 12 12 5 19 12"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1612,6 +1816,7 @@
   const elPaneAi = shadow.getElementById('bsPaneAi');
 
   const elSearch = shadow.getElementById('bsSearch');
+  const elTranslateSelect = shadow.getElementById('bsTranslateSelect');
   const elFollowBtn = shadow.getElementById('bsFollowBtn');
   const elViewBtn = shadow.getElementById('bsViewBtn');
   const elBody = shadow.getElementById('bsBody');
@@ -1620,11 +1825,9 @@
   const elExportTxt = shadow.getElementById('bsExportTxt');
   const elExportSrt = shadow.getElementById('bsExportSrt');
 
-  const elAiSummarize = shadow.getElementById('bsAiSummarize');
-  const elAiKeypoints = shadow.getElementById('bsAiKeypoints');
-  const elAiOutline = shadow.getElementById('bsAiOutline');
   const elAiClear = shadow.getElementById('bsAiClear');
   const elAiConfigToggle = shadow.getElementById('bsAiConfigToggle');
+  const elModelLabel = shadow.getElementById('bsModelLabel');
   const elAiConfigBox = shadow.getElementById('bsAiConfigBox');
   const elAiConfigClose = shadow.getElementById('bsAiConfigClose');
   const elTabCloud = shadow.getElementById('bsTabCloud');
@@ -1721,15 +1924,30 @@
     elExportTxt.disabled = !hasSubtitles;
     elExportSrt.disabled = !hasSubtitles;
 
-    // AI 快捷按钮状态
-    const aiDisabled = !hasSubtitles || state.aiGenerating;
-    elAiSummarize.disabled = aiDisabled;
-    elAiKeypoints.disabled = aiDisabled;
-    elAiOutline.disabled = aiDisabled;
+    // 翻译选择器状态
+    elTranslateSelect.value = state.translateLang;
+    elTranslateSelect.disabled = !hasSubtitles || state.translating;
+    elTranslateSelect.classList.toggle('active', state.translateLang !== 'off');
+
+    // AI 底部输入栏状态
     elAiClear.disabled = state.aiMessages.length === 0 || state.aiGenerating;
 
-    elAiSend.textContent = state.aiGenerating ? '停止' : '发送';
+    const configured = isAiConfigured();
+    const isCloud = (aiConfig.mode || 'cloud') === 'cloud';
+    if (!configured) {
+      elModelLabel.textContent = '配置 AI 服务';
+    } else if (isCloud) {
+      elModelLabel.textContent = `云端模型 · 余额 ${aiConfig.cloudCredits ?? 0}`;
+    } else {
+      const presetLabel = AI_PRESETS[aiConfig.preset]?.label || aiConfig.format.toUpperCase();
+      elModelLabel.textContent = `${presetLabel} · ${aiConfig.model}`;
+    }
+
     elAiSend.classList.toggle('stop', state.aiGenerating);
+    elAiSend.title = state.aiGenerating ? '停止生成' : '发送';
+    elAiSend.innerHTML = state.aiGenerating
+      ? '<svg class="bs-svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>'
+      : '<svg class="bs-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
     elAiSend.disabled = !state.aiGenerating && !hasSubtitles;
 
     // 轨道下拉框
@@ -1808,7 +2026,11 @@
 
     const query = state.searchQuery.trim();
     const filtered = query
-      ? state.subtitles.filter((item) => item.content.toLowerCase().includes(query.toLowerCase()))
+      ? state.subtitles.filter((item) => {
+          const q = query.toLowerCase();
+          const tr = getTranslatedLine(item.index).toLowerCase();
+          return item.content.toLowerCase().includes(q) || tr.includes(q);
+        })
       : state.subtitles;
 
     if (!filtered.length) {
@@ -1821,28 +2043,41 @@
       return;
     }
 
+    const transBanner = state.translating
+      ? '<div class="bs-trans-banner">正在翻译全部口播字幕，请稍候...</div>'
+      : '';
+
     if (state.viewMode === 'article') {
       const paragraphs = buildArticleParagraphs(filtered);
-      elBody.innerHTML = paragraphs
-        .map(
-          (p) => `
+      elBody.innerHTML =
+        transBanner +
+        paragraphs
+          .map(
+            (p) => `
           <div class="bs-para ${p.index === state.activeParaIndex ? 'active' : ''}" data-para-index="${p.index}" data-from="${p.from}" data-to="${p.to}" title="点击跳转到 ${formatTime(p.from)}">
             <span class="bs-para-time">[${formatTime(p.from)}]</span>${highlightText(p.text, query)}
+            ${p.transText ? `<span class="bs-para-trans">${highlightText(p.transText, query)}</span>` : ''}
           </div>
         `
-        )
-        .join('');
+          )
+          .join('');
     } else {
-      elBody.innerHTML = filtered
-        .map(
-          (item) => `
+      elBody.innerHTML =
+        transBanner +
+        filtered
+          .map((item) => {
+            const tr = getTranslatedLine(item.index);
+            return `
           <div class="bs-item ${item.index === state.activeIndex ? 'active' : ''}" data-index="${item.index}" data-from="${item.from}">
             <span class="bs-time">${formatTime(item.from)}</span>
-            <span class="bs-text">${highlightText(item.content, query)}</span>
+            <span class="bs-text">
+              ${highlightText(item.content, query)}
+              ${tr ? `<span class="bs-trans">${highlightText(tr, query)}</span>` : ''}
+            </span>
           </div>
-        `
-        )
-        .join('');
+        `;
+          })
+          .join('');
     }
   }
 
@@ -1887,21 +2122,29 @@
 
     if (!state.aiMessages.length) {
       const configured = isAiConfigured();
-      const isCloud = (aiConfig.mode || 'cloud') === 'cloud';
       elAiChat.innerHTML = `
-        <div class="bs-state">
-          <div class="bs-state-title">${configured ? '已就绪，随时提问或一键总结' : '请选择 AI 使用方式'}</div>
-          <div class="bs-state-desc">
-            ${
-              configured
-                ? isCloud
-                  ? `会员免配置模式 · 剩余 <strong>${escapeHtml(String(aiConfig.cloudCredits ?? 0))} 积分</strong><br/>点击上方「一键总结」或直接在下方提问，AI 回复中的时间戳可一键跳转视频。`
-                  : `当前模型：<strong>${escapeHtml(aiConfig.model)}</strong>（${escapeHtml(
-                      aiConfig.format.toUpperCase()
-                    )} 格式）<br/>点击上方「一键总结」或直接在下方针对本视频口播内容提问，AI 回复中的时间戳可一键跳转视频。`
-                : '点右上角配置：支持「会员激活码（免配置，新人送 5 积分）」或「自带 API Key（免费开源）」两种模式。'
-            }
+        <div class="bs-ai-welcome">
+          <svg class="bs-ai-star" width="32" height="32" viewBox="0 0 32 32" fill="none">
+            <defs>
+              <linearGradient id="bsStarGrad" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#8b5cf6"/>
+                <stop offset="55%" stop-color="#ec4899"/>
+                <stop offset="100%" stop-color="#fb7185"/>
+              </linearGradient>
+            </defs>
+            <path d="M16 2C17.6 10.2 21.8 14.4 30 16C21.8 17.6 17.6 21.8 16 30C14.4 21.8 10.2 17.6 2 16C10.2 14.4 14.4 10.2 16 2Z" fill="url(#bsStarGrad)"/>
+          </svg>
+          <div class="bs-ai-welcome-title">围绕这期视频，问点什么</div>
+          <div class="bs-prompt-pills">
+            <button class="bs-prompt-pill" data-quick-prompt="summarize" type="button">一键总结这期视频的核心内容</button>
+            <button class="bs-prompt-pill" data-quick-prompt="keypoints" type="button">提炼视频里最有价值的干货知识点</button>
+            <button class="bs-prompt-pill" data-quick-prompt="outline" type="button">按时间顺序生成章节大纲</button>
           </div>
+          ${
+            configured
+              ? '<div class="bs-ai-welcome-hint">AI 回复中的时间戳可一键点击跳转原视频</div>'
+              : '<div class="bs-ai-welcome-hint">点击下方模型按钮配置 AI API 或登录免配置云端模型</div>'
+          }
         </div>
       `;
       return;
@@ -2074,9 +2317,12 @@
     if (!parsed) return;
     if (!force && parsed.key === state.videoKey) return;
 
-    // 切换视频时重置 AI 对话
+    // 切换视频时重置 AI 对话与翻译状态
     abortAiStream();
     state.aiMessages = [];
+    state.translateLang = 'off';
+    state.translating = false;
+    state.translatedTexts = null;
 
     state.videoKey = parsed.key;
     state.loading = true;
@@ -2150,6 +2396,10 @@
       } else {
         state.subtitles = res.subtitles || [];
         state.activeIndex = -1;
+        state.activeParaIndex = -1;
+        state.translateLang = 'off';
+        state.translating = false;
+        state.translatedTexts = null;
       }
       renderBody();
     } catch (err) {
@@ -2366,19 +2616,68 @@
     showToast('已下载 SRT 字幕文件');
   });
 
-  // AI 快捷按钮
-  elAiSummarize.addEventListener('click', () => {
-    sendAiPrompt(
-      '请帮我全面总结这个视频的内容，包括：\n1. 一句话核心主题\n2. 核心要点与逻辑脉络（请附带 [MM:SS] 时间戳）\n3. 最终结论或行动建议'
-    );
-  });
+  const QUICK_PROMPTS = {
+    summarize:
+      '请帮我全面总结这个视频的内容，包括：\n1. 一句话核心主题\n2. 核心要点与逻辑脉络（请附带 [MM:SS] 时间戳）\n3. 最终结论或行动建议',
+    keypoints: '请从口播内容中提炼最有价值的干货知识点、数据或方法论，按条列出并附带 [MM:SS] 时间戳。',
+    outline: '请按时间顺序为这个视频生成清晰的章节大纲，每个章节标注起始时间 [MM:SS] 和内容概括。'
+  };
 
-  elAiKeypoints.addEventListener('click', () => {
-    sendAiPrompt('请从口播内容中提炼最有价值的干货知识点、数据或方法论，按条列出并附带 [MM:SS] 时间戳。');
-  });
+  let translateRequestId = 0;
+  async function handleTranslateChange(targetLang) {
+    state.translateLang = targetLang;
+    if (targetLang === 'off' || !state.subtitles.length) {
+      state.translating = false;
+      state.translatedTexts = null;
+      renderBody();
+      return;
+    }
 
-  elAiOutline.addEventListener('click', () => {
-    sendAiPrompt('请按时间顺序为这个视频生成清晰的章节大纲，每个章节标注起始时间 [MM:SS] 和内容概括。');
+    const cacheKey = `${state.videoKey}_${state.activeTrackIndex}_${targetLang}`;
+    if (translationCache.has(cacheKey)) {
+      state.translating = false;
+      state.translatedTexts = translationCache.get(cacheKey);
+      renderBody();
+      return;
+    }
+
+    state.translating = true;
+    state.translatedTexts = null;
+    renderBody();
+
+    const reqId = ++translateRequestId;
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'TRANSLATE_SUBTITLES',
+        payload: {
+          texts: state.subtitles.map((s) => s.content),
+          targetLang
+        }
+      });
+      if (reqId !== translateRequestId) return;
+      state.translating = false;
+      if (res && res.ok && Array.isArray(res.translated)) {
+        translationCache.set(cacheKey, res.translated);
+        state.translatedTexts = res.translated;
+        showToast('字幕翻译完成（已开启双语对照）');
+      } else {
+        state.translateLang = 'off';
+        state.translatedTexts = null;
+        showToast(res?.error || '翻译失败，请稍后重试');
+      }
+      renderBody();
+    } catch (err) {
+      if (reqId !== translateRequestId) return;
+      state.translating = false;
+      state.translateLang = 'off';
+      state.translatedTexts = null;
+      showToast(err?.message || '翻译请求异常');
+      renderBody();
+    }
+  }
+
+  elTranslateSelect.addEventListener('change', (e) => {
+    handleTranslateChange(e.target.value || 'off');
   });
 
   elAiClear.addEventListener('click', () => {
@@ -2676,6 +2975,13 @@
   });
 
   elAiChat.addEventListener('click', async (e) => {
+    const quickBtn = e.target.closest('[data-quick-prompt]');
+    if (quickBtn) {
+      const promptText = QUICK_PROMPTS[quickBtn.dataset.quickPrompt];
+      if (promptText) sendAiPrompt(promptText);
+      return;
+    }
+
     const tsEl = e.target.closest('.bs-ts-link');
     if (tsEl) {
       const sec = parseFloat(tsEl.dataset.sec);

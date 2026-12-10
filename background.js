@@ -410,6 +410,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'TRANSLATE_SUBTITLES') {
+    (async () => {
+      try {
+        const { texts = [], targetLang = 'zh-Hans' } = message.payload || {};
+        const translated = await translateBatchTexts(texts, targetLang);
+        sendResponse({ ok: true, translated });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || '字幕翻译失败' });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === 'CLOUD_SEND_OTP') {
     (async () => {
       try {
@@ -1003,4 +1016,123 @@ chrome.runtime.onConnect.addListener((port) => {
     }
   });
 });
+
+// ==================== 内置多语言批量翻译（微软 Edge 优先，Google 备选） ====================
+let edgeTranslateTokenCache = {
+  token: '',
+  fetchedAt: 0
+};
+
+const EDGE_TOKEN_TTL = 8 * 60 * 1000; // 8 minutes
+
+async function getEdgeTranslateToken() {
+  const now = Date.now();
+  if (edgeTranslateTokenCache.token && now - edgeTranslateTokenCache.fetchedAt < EDGE_TOKEN_TTL) {
+    return edgeTranslateTokenCache.token;
+  }
+  const resp = await fetch('https://edge.microsoft.com/translate/auth', {
+    method: 'GET',
+    signal: AbortSignal.timeout(6000)
+  });
+  if (!resp.ok) throw new Error(`Edge translate auth HTTP ${resp.status}`);
+  const token = (await resp.text()).trim();
+  if (!token) throw new Error('Edge translate token empty');
+  edgeTranslateTokenCache = { token, fetchedAt: now };
+  return token;
+}
+
+function mapLangForGoogle(lang) {
+  const map = {
+    'zh-Hans': 'zh-CN',
+    'zh-Hant': 'zh-TW',
+    en: 'en',
+    ja: 'ja',
+    ko: 'ko',
+    fr: 'fr',
+    de: 'de',
+    es: 'es'
+  };
+  return map[lang] || lang;
+}
+
+async function translateChunkWithEdge(chunk, targetLang) {
+  const token = await getEdgeTranslateToken();
+  const url = `https://api-edge.cognitive.microsofttranslator.com/translate?from=&to=${encodeURIComponent(
+    targetLang
+  )}&api-version=3.0&includeSentenceLength=false`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(chunk.map((t) => ({ Text: t }))),
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!resp.ok) {
+    if (resp.status === 401) edgeTranslateTokenCache.fetchedAt = 0;
+    throw new Error(`Edge translate HTTP ${resp.status}`);
+  }
+  const json = await resp.json();
+  if (!Array.isArray(json) || json.length !== chunk.length) {
+    throw new Error('Edge translate response length mismatch');
+  }
+  return json.map((item, idx) => item?.translations?.[0]?.text || chunk[idx]);
+}
+
+async function translateChunkWithGoogle(chunk, targetLang) {
+  const tl = mapLangForGoogle(targetLang);
+  const sep = '\n';
+  const joined = chunk.map((t) => String(t || '').replace(/\r?\n/g, ' ')).join(sep);
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
+    tl
+  )}&dt=t&q=${encodeURIComponent(joined)}`;
+  const resp = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!resp.ok) throw new Error(`Google translate HTTP ${resp.status}`);
+  const json = await resp.json();
+  const fullText = Array.isArray(json?.[0]) ? json[0].map((seg) => seg?.[0] || '').join('') : '';
+  const lines = fullText.split('\n');
+  return chunk.map((orig, idx) => (lines[idx] ? lines[idx].trim() : orig));
+}
+
+async function translateBatchTexts(texts, targetLang) {
+  if (!Array.isArray(texts) || !texts.length) return [];
+
+  // 按每批最多 35 句且总字符 <= 3500 分块，保证速度与稳定性
+  const chunks = [];
+  let cur = [];
+  let curLen = 0;
+  for (const t of texts) {
+    const str = String(t || '');
+    if (cur.length >= 35 || (cur.length > 0 && curLen + str.length > 3500)) {
+      chunks.push(cur);
+      cur = [];
+      curLen = 0;
+    }
+    cur.push(str);
+    curLen += str.length;
+  }
+  if (cur.length) chunks.push(cur);
+
+  // 并发执行（每次最多 3 批并发）
+  const results = new Array(chunks.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < chunks.length) {
+      const idx = cursor++;
+      const chunk = chunks[idx];
+      try {
+        results[idx] = await translateChunkWithEdge(chunk, targetLang);
+      } catch (_edgeErr) {
+        results[idx] = await translateChunkWithGoogle(chunk, targetLang);
+      }
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(3, chunks.length) }, () => worker());
+  await Promise.all(workers);
+  return results.flat();
+}
+
 
